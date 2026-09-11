@@ -7,6 +7,7 @@ A keyboard-first, offline-capable Gmail client. The mailbox lives on the device.
 | Path | Contents |
 | --- | --- |
 | [backend/](./backend/) | Go/Gin API + websocket feed |
+| [cli/](./cli/) | Terminal client |
 
 ## Accounts
 
