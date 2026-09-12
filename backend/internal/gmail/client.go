@@ -14,10 +14,25 @@ import (
 
 type Client struct {
 	HTTP *http.Client
+	Base string
 }
 
 func New() *Client {
 	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
+}
+
+func (c *Client) base() string {
+	if c.Base != "" {
+		return strings.TrimRight(c.Base, "/")
+	}
+	return "https://gmail.googleapis.com"
+}
+
+func (c *Client) http() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return http.DefaultClient
 }
 
 func (c *Client) SendRaw(ctx context.Context, accessToken, raw string) error {
@@ -61,16 +76,30 @@ func (c *Client) do(ctx context.Context, method, url, accessToken string, payloa
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
 	req.Header.Set("Content-Type", "application/json")
-	httpClient := c.HTTP
-	if httpClient == nil {
-		httpClient = http.DefaultClient
-	}
-	res, err := httpClient.Do(req)
+	res, err := c.http().Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer res.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, fmt.Errorf("gmail: %s", res.Status)
+	}
+	return body, nil
+}
+
+func (c *Client) get(ctx context.Context, rawURL, accessToken string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	res, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return nil, fmt.Errorf("gmail: %s", res.Status)
 	}

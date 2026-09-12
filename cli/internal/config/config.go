@@ -9,11 +9,12 @@ import (
 )
 
 type Config struct {
-	Theme     string `json:"theme"`
-	ThemeFile string `json:"theme_file"`
-	ClientID  string `json:"client_id"`
-	ClientSec string `json:"client_secret"`
-	Demo      bool   `json:"demo"`
+	Theme      string `json:"theme"`
+	ThemeFile  string `json:"theme_file"`
+	BackendURL string `json:"backend_url"`
+	ClientID   string `json:"client_id"`
+	ClientSec  string `json:"client_secret"`
+	Demo       bool   `json:"demo"`
 }
 
 func Dir() string {
@@ -25,16 +26,22 @@ func Dir() string {
 }
 
 func Load() Config {
-	cfg := Config{Theme: "monochrome"}
+	cfg := Config{Theme: "monochrome", BackendURL: "http://localhost:8081"}
 	raw, err := os.ReadFile(filepath.Join(Dir(), "config.json"))
 	if err == nil {
 		_ = json.Unmarshal(raw, &cfg)
+	}
+	if cfg.BackendURL == "" {
+		cfg.BackendURL = "http://localhost:8081"
 	}
 	if v := os.Getenv("IRIDIUM_THEME"); v != "" {
 		cfg.Theme = v
 	}
 	if v := os.Getenv("IRIDIUM_THEME_FILE"); v != "" {
 		cfg.ThemeFile = v
+	}
+	if v := os.Getenv("IRIDIUM_BACKEND"); v != "" {
+		cfg.BackendURL = v
 	}
 	if v := os.Getenv("GOOGLE_CLIENT_ID"); v != "" {
 		cfg.ClientID = v
@@ -56,5 +63,7 @@ func (c Config) ResolveTheme() (theme.Theme, error) {
 }
 
 func TokenPath() string { return filepath.Join(Dir(), "token.json") }
+
+func SessionPath() string { return filepath.Join(Dir(), "session.json") }
 
 func EnsureDir() error { return os.MkdirAll(Dir(), 0o700) }

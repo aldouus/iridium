@@ -22,8 +22,9 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
 	t.Setenv("IRIDIUM_THEME", "monochrome-light")
 	t.Setenv("IRIDIUM_DEMO", "1")
+	t.Setenv("IRIDIUM_BACKEND", "http://127.0.0.1:9")
 	cfg := Load()
-	if cfg.Theme != "monochrome-light" || !cfg.Demo {
+	if cfg.Theme != "monochrome-light" || !cfg.Demo || cfg.BackendURL != "http://127.0.0.1:9" {
 		t.Fatalf("%+v", cfg)
 	}
 	th, err := cfg.ResolveTheme()

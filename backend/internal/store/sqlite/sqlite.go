@@ -58,7 +58,9 @@ func (d *DB) Close() error { return d.sql.Close() }
 var _ store.Store = (*DB)(nil)
 
 func (d *DB) migrate() error {
-	_, err := d.sql.Exec(`
+	_, err := d.sql.Exec(`ALTER TABLE auth_requests ADD COLUMN return_to TEXT NOT NULL DEFAULT ''`)
+	_ = err
+	_, err = d.sql.Exec(`
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
@@ -73,6 +75,7 @@ CREATE TABLE IF NOT EXISTS auth_requests (
   verifier TEXT NOT NULL,
   intent TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  return_to TEXT NOT NULL DEFAULT '',
   expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS exchanges (
@@ -199,14 +202,14 @@ func (d *DB) DeleteSession(token string) bool {
 }
 
 func (d *DB) PutAuthRequest(r domain.AuthRequest) {
-	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO auth_requests(state, verifier, intent, user_id, expires_at) VALUES(?, ?, ?, ?, ?)`,
-		r.State, r.Verifier, r.Intent, r.UserID, r.ExpiresAt)
+	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO auth_requests(state, verifier, intent, user_id, return_to, expires_at) VALUES(?, ?, ?, ?, ?, ?)`,
+		r.State, r.Verifier, r.Intent, r.UserID, r.ReturnTo, r.ExpiresAt)
 }
 
 func (d *DB) TakeAuthRequest(state string) (domain.AuthRequest, bool) {
 	var r domain.AuthRequest
-	err := d.sql.QueryRow(`SELECT state, verifier, intent, user_id, expires_at FROM auth_requests WHERE state = ?`, state).
-		Scan(&r.State, &r.Verifier, &r.Intent, &r.UserID, &r.ExpiresAt)
+	err := d.sql.QueryRow(`SELECT state, verifier, intent, user_id, return_to, expires_at FROM auth_requests WHERE state = ?`, state).
+		Scan(&r.State, &r.Verifier, &r.Intent, &r.UserID, &r.ReturnTo, &r.ExpiresAt)
 	if err != nil {
 		return domain.AuthRequest{}, false
 	}

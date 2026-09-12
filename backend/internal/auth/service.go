@@ -35,6 +35,10 @@ func New(st store.Identity, google Google, appURL string) *Service {
 }
 
 func (s *Service) Start(intent, userID string) (string, error) {
+	return s.StartAt(intent, userID, "")
+}
+
+func (s *Service) StartAt(intent, userID, returnTo string) (string, error) {
 	if s.Google == nil {
 		return "", fmt.Errorf("google oauth is not configured")
 	}
@@ -47,11 +51,16 @@ func (s *Service) Start(intent, userID string) (string, error) {
 	if intent == IntentAdd && userID == "" {
 		return "", fmt.Errorf("sign in before adding an account")
 	}
+	next, err := parseReturnTo(returnTo)
+	if err != nil {
+		return "", err
+	}
 	req := domain.AuthRequest{
 		State:     domain.NewID(),
 		Verifier:  oauth2.GenerateVerifier(),
 		Intent:    intent,
 		UserID:    userID,
+		ReturnTo:  next,
 		ExpiresAt: time.Now().Add(authTTL).Unix(),
 	}
 	s.Store.PutAuthRequest(req)
@@ -59,25 +68,30 @@ func (s *Service) Start(intent, userID string) (string, error) {
 }
 
 func (s *Service) Finish(ctx context.Context, state, code string) (domain.Session, domain.User, error) {
+	sess, user, _, err := s.FinishAt(ctx, state, code)
+	return sess, user, err
+}
+
+func (s *Service) FinishAt(ctx context.Context, state, code string) (domain.Session, domain.User, string, error) {
 	if s.Google == nil {
-		return domain.Session{}, domain.User{}, fmt.Errorf("google oauth is not configured")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("google oauth is not configured")
 	}
 	if state == "" || code == "" {
-		return domain.Session{}, domain.User{}, fmt.Errorf("invalid or expired oauth state")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("invalid or expired oauth state")
 	}
 	req, ok := s.Store.TakeAuthRequest(state)
 	if !ok || req.ExpiresAt < time.Now().Unix() {
-		return domain.Session{}, domain.User{}, fmt.Errorf("invalid or expired oauth state")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("invalid or expired oauth state")
 	}
 	tok, profile, err := s.Google.Exchange(ctx, code, req.Verifier)
 	if err != nil {
-		return domain.Session{}, domain.User{}, err
+		return domain.Session{}, domain.User{}, req.ReturnTo, err
 	}
 	email := normalizeEmail(profile.Email)
 
 	user, err := s.resolveUser(req, email)
 	if err != nil {
-		return domain.Session{}, domain.User{}, err
+		return domain.Session{}, domain.User{}, req.ReturnTo, err
 	}
 
 	s.upsertAccount(user.ID, profile, tok)
@@ -86,7 +100,15 @@ func (s *Service) Finish(ctx context.Context, state, code string) (domain.Sessio
 		UserID:    user.ID,
 		ExpiresAt: time.Now().Add(sessionTTL).Unix(),
 	})
-	return sess, user, nil
+	return sess, user, req.ReturnTo, nil
+}
+
+func (s *Service) ConsumeReturnTo(state string) string {
+	req, ok := s.Store.TakeAuthRequest(state)
+	if !ok {
+		return ""
+	}
+	return req.ReturnTo
 }
 
 func (s *Service) resolveUser(req domain.AuthRequest, email string) (domain.User, error) {
@@ -245,16 +267,19 @@ func (s *Service) Token(ctx context.Context, userID, email string) (Token, error
 	return fresh, nil
 }
 
-func (s *Service) RedirectURL(exchangeCode string) string {
-	return s.appQuery("code", exchangeCode)
+func (s *Service) RedirectURL(exchangeCode, returnTo string) string {
+	return s.appQuery(returnTo, "code", exchangeCode)
 }
 
-func (s *Service) ErrorRedirect(msg string) string {
-	return s.appQuery("error", msg)
+func (s *Service) ErrorRedirect(msg, returnTo string) string {
+	return s.appQuery(returnTo, "error", msg)
 }
 
-func (s *Service) appQuery(key, value string) string {
+func (s *Service) appQuery(returnTo, key, value string) string {
 	base := s.AppURL
+	if returnTo != "" {
+		base = returnTo
+	}
 	if base == "" {
 		base = "/"
 	}
@@ -266,6 +291,30 @@ func (s *Service) appQuery(key, value string) string {
 	q.Set(key, value)
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func parseReturnTo(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid return url")
+	}
+	if u.Scheme != "http" || u.User != nil || u.Fragment != "" {
+		return "", fmt.Errorf("return url must be http loopback")
+	}
+	host := u.Hostname()
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return "", fmt.Errorf("return url must be loopback")
+	}
+	if u.Path == "" {
+		u.Path = "/"
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
 }
 
 func (s *Service) seal(plain string) string {

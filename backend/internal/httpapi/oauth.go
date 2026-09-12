@@ -28,7 +28,7 @@ func (s *Server) startGoogle(c *gin.Context) {
 		}
 		userID = sess.UserID
 	}
-	url, err := s.Auth.Start(intent, userID)
+	url, err := s.Auth.StartAt(intent, userID, c.Query("next"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -42,16 +42,16 @@ func (s *Server) googleCallback(c *gin.Context) {
 		return
 	}
 	if err := c.Query("error"); err != "" {
-		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect(err))
+		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect(err, s.Auth.ConsumeReturnTo(c.Query("state"))))
 		return
 	}
-	sess, _, err := s.Auth.Finish(c.Request.Context(), c.Query("state"), c.Query("code"))
+	sess, _, returnTo, err := s.Auth.FinishAt(c.Request.Context(), c.Query("state"), c.Query("code"))
 	if err != nil {
-		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect("oauth_failed"))
+		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect("oauth_failed", returnTo))
 		return
 	}
 	s.writeSessionCookie(c, sess.Token, 30*24*60*60)
-	c.Redirect(http.StatusFound, s.Auth.RedirectURL(s.Auth.IssueExchange(sess.Token)))
+	c.Redirect(http.StatusFound, s.Auth.RedirectURL(s.Auth.IssueExchange(sess.Token), returnTo))
 }
 
 func (s *Server) exchange(c *gin.Context) {

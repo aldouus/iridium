@@ -37,6 +37,12 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		t.Fatalf("due %+v", due)
 	}
 
+	db.PutAuthRequest(domain.AuthRequest{State: "st", Verifier: "v", Intent: "login", ReturnTo: "http://127.0.0.1:9/callback", ExpiresAt: time.Now().Add(time.Minute).Unix()})
+	req, ok := db.TakeAuthRequest("st")
+	if !ok || req.ReturnTo != "http://127.0.0.1:9/callback" {
+		t.Fatalf("auth request %+v %v", req, ok)
+	}
+
 	db.PutOpenToken(domain.OpenToken{Token: "old", AccountID: "a@x.com", ExpiresAt: 1})
 	db.PurgeExpired(10)
 	if _, ok := db.GetOpenToken("old"); ok {

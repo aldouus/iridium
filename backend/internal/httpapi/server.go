@@ -18,6 +18,7 @@ type Server struct {
 	Store store.Store
 	Hub   *realtime.Hub
 	Auth  *auth.Service
+	Mail  Mailbox
 }
 
 func New(cfg config.Config, st store.Store, hub *realtime.Hub, authSvc *auth.Service) *Server {
@@ -71,6 +72,11 @@ func (s *Server) Engine() *gin.Engine {
 
 		authed.GET("/opens", s.listOpens)
 		authed.POST("/opens/tokens", s.createOpenToken)
+
+		authed.GET("/mail/threads", s.listThreads)
+		authed.GET("/mail/threads/:id", s.getThread)
+		authed.POST("/mail/threads/:id/modify", s.modifyThread)
+		authed.POST("/mail/send", s.sendMail)
 	}
 
 	return r

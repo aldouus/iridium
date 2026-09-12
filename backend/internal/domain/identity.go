@@ -28,6 +28,7 @@ type AuthRequest struct {
 	Verifier  string
 	Intent    string
 	UserID    string
+	ReturnTo  string
 	ExpiresAt int64
 }
 

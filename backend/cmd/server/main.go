@@ -37,9 +37,12 @@ func main() {
 
 	var google auth.Google
 	var mailer worker.Mailer
+	var boxMail httpapi.Mailbox
 	if cfg.GoogleClientID != "" && cfg.GoogleClientSecret != "" {
 		google = googleoauth.New(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.OAuthRedirect)
-		mailer = gmail.New()
+		gc := gmail.New()
+		mailer = gc
+		boxMail = gc
 	} else {
 		log.Print("GOOGLE_CLIENT_ID/SECRET unset — OAuth and Gmail send/draft stay disabled")
 	}
@@ -47,6 +50,7 @@ func main() {
 	authSvc := auth.New(st, google, cfg.AppOrigin)
 	authSvc.Box = box
 	api := httpapi.New(cfg, st, hub, authSvc)
+	api.Mail = boxMail
 	jobs := worker.New(st, hub, authSvc, mailer)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

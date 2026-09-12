@@ -130,16 +130,16 @@ func (m Model) loadThread(id string) tea.Cmd {
 
 func (m Model) doAuth() tea.Cmd {
 	return func() tea.Msg {
-		if m.cfg.Demo || m.cfg.ClientID == "" {
+		if m.cfg.Demo {
 			return authMsg{store: mail.Demo()}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		tok, err := mail.Login(ctx, m.cfg.ClientID, m.cfg.ClientSec)
+		b, err := mail.Login(ctx, m.cfg.BackendURL)
 		if err != nil {
 			return authMsg{err: err}
 		}
-		return authMsg{store: mail.NewGmail(tok.AccessToken)}
+		return authMsg{store: b}
 	}
 }
 
@@ -338,8 +338,8 @@ func Run(cfg config.Config) error {
 	signed := false
 	if cfg.Demo {
 		store = mail.Demo()
-	} else if tok, ok := mail.LoadToken(); ok && time.Now().Before(tok.Expiry.Add(time.Hour)) {
-		store = mail.NewGmail(tok.AccessToken)
+	} else if b, err := mail.Restore(cfg.BackendURL); err == nil {
+		store = b
 		signed = true
 	}
 	p := tea.NewProgram(New(cfg, th, store, signed), tea.WithAltScreen())

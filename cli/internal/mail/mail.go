@@ -24,33 +24,33 @@ const (
 )
 
 type Thread struct {
-	ID      string
-	Sender  string
-	To      string
-	Cc      string
-	Subject string
-	Snippet string
-	Body    string
-	Unread  bool
-	Starred bool
-	Split   Split
-	Done    bool
-	Muted   bool
-	Trash   bool
-	Spam    bool
-	Draft   bool
-	SentBox bool
-	Remind  time.Time
+	ID      string    `json:"id"`
+	Sender  string    `json:"sender"`
+	To      string    `json:"to"`
+	Cc      string    `json:"cc"`
+	Subject string    `json:"subject"`
+	Snippet string    `json:"snippet"`
+	Body    string    `json:"body"`
+	Unread  bool      `json:"unread"`
+	Starred bool      `json:"starred"`
+	Split   Split     `json:"split"`
+	Done    bool      `json:"done"`
+	Muted   bool      `json:"muted"`
+	Trash   bool      `json:"trash"`
+	Spam    bool      `json:"spam"`
+	Draft   bool      `json:"draft"`
+	SentBox bool      `json:"sent"`
+	Remind  time.Time `json:"remind,omitempty"`
 }
 
 type SendReq struct {
-	ThreadID string
-	To       string
-	Cc       string
-	Subject  string
-	Body     string
-	ReplyAll bool
-	AndDone  bool
+	ThreadID string `json:"thread_id"`
+	To       string `json:"to"`
+	Cc       string `json:"cc"`
+	Subject  string `json:"subject"`
+	Body     string `json:"body"`
+	ReplyAll bool   `json:"reply_all"`
+	AndDone  bool   `json:"and_done"`
 }
 
 type Store interface {

@@ -2,9 +2,12 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,9 +16,45 @@ import (
 	"mail/internal/auth"
 	"mail/internal/config"
 	"mail/internal/domain"
+	"mail/internal/gmail"
 	"mail/internal/realtime"
 	"mail/internal/store/memory"
 )
+
+type fakeMail struct {
+	threads  []gmail.Thread
+	listed   string
+	token    string
+	modified string
+	sent     gmail.SendRequest
+}
+
+func (f *fakeMail) ListThreads(_ context.Context, token, split string) ([]gmail.Thread, error) {
+	f.token, f.listed = token, split
+	return f.threads, nil
+}
+
+func (f *fakeMail) GetThread(_ context.Context, token, id string) (gmail.Thread, error) {
+	f.token = token
+	for _, th := range f.threads {
+		if th.ID == id {
+			return th, nil
+		}
+	}
+	return gmail.Thread{ID: id}, nil
+}
+
+func (f *fakeMail) ModifyThread(_ context.Context, token, id, action string) error {
+	f.token = token
+	f.modified = id + ":" + action
+	return nil
+}
+
+func (f *fakeMail) SendMail(_ context.Context, token string, req gmail.SendRequest) error {
+	f.token = token
+	f.sent = req
+	return nil
+}
 
 func testServer(t *testing.T) (*Server, string) {
 	t.Helper()
@@ -238,6 +277,97 @@ func TestPubSubRequiresToken(t *testing.T) {
 	s.Engine().ServeHTTP(w, req)
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("authed pubsub %d", w.Code)
+	}
+}
+
+func TestOAuthNextRedirectsToLoopback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	st := memory.New()
+	svc := auth.New(st, &auth.FakeGoogle{Profiles: []auth.Profile{{Email: "a@x.com"}}}, "http://app.test")
+	s := New(config.Config{AppOrigin: "http://app.test", AllowAnyOrigin: true}, st, realtime.NewHub(), svc)
+
+	w := httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/auth/google?next="+url.QueryEscape("http://127.0.0.1:9999/callback"), nil))
+	if w.Code != http.StatusFound {
+		t.Fatalf("start %d", w.Code)
+	}
+	state := mustQuery(t, w.Header().Get("Location"), "state")
+	w = httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/auth/google/callback?code=x&state="+state, nil))
+	if w.Code != http.StatusFound {
+		t.Fatalf("callback %d", w.Code)
+	}
+	loc := w.Header().Get("Location")
+	if !strings.HasPrefix(loc, "http://127.0.0.1:9999/callback?") {
+		t.Fatalf("location %s", loc)
+	}
+	if mustQuery(t, loc, "code") == "" {
+		t.Fatal("missing code")
+	}
+}
+
+func TestOAuthNextRejectsOpenRedirect(t *testing.T) {
+	s, _ := testServer(t)
+	w := httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/auth/google?next=https://evil.example/x", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d", w.Code)
+	}
+}
+
+func TestMailListModifySend(t *testing.T) {
+	s, token := testServer(t)
+	fake := &fakeMail{threads: []gmail.Thread{{ID: "t1", Subject: "Notes", Sender: "Ada", Split: "important"}}}
+	s.Mail = fake
+
+	req := authed(httptest.NewRequest(http.MethodGet, "/v1/mail/threads?split=important", nil), token, "a@x.com")
+	w := httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Threads []gmail.Thread `json:"threads"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Threads) != 1 || out.Threads[0].Subject != "Notes" {
+		t.Fatalf("list body %s", w.Body.String())
+	}
+	if fake.listed != "important" || fake.token == "" {
+		t.Fatalf("mailbox %+v", fake)
+	}
+
+	body, _ := json.Marshal(modifyMailRequest{Action: "done"})
+	req = authed(httptest.NewRequest(http.MethodPost, "/v1/mail/threads/t1/modify", bytes.NewReader(body)), token, "a@x.com")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("modify %d %s", w.Code, w.Body.String())
+	}
+	if fake.modified != "t1:done" {
+		t.Fatalf("modified %s", fake.modified)
+	}
+
+	send, _ := json.Marshal(gmail.SendRequest{ThreadID: "t1", To: "ada@x.com", Subject: "Re: Notes", Body: "ok"})
+	req = authed(httptest.NewRequest(http.MethodPost, "/v1/mail/send", bytes.NewReader(send)), token, "a@x.com")
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, req)
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("send %d %s", w.Code, w.Body.String())
+	}
+	if fake.sent.Body != "ok" || fake.sent.To != "ada@x.com" {
+		t.Fatalf("sent %+v", fake.sent)
+	}
+}
+
+func TestMailRequiresAuth(t *testing.T) {
+	s, _ := testServer(t)
+	s.Mail = &fakeMail{}
+	w := httptest.NewRecorder()
+	s.Engine().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/mail/threads", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("got %d", w.Code)
 	}
 }
 

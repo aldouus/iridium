@@ -114,6 +114,32 @@ func TestReorderKeepsOmittedAccounts(t *testing.T) {
 	}
 }
 
+func TestStartRejectsOpenRedirect(t *testing.T) {
+	svc := New(memory.New(), &FakeGoogle{}, "http://app.test")
+	if _, err := svc.StartAt(IntentLogin, "", "https://evil.example/steal"); err == nil {
+		t.Fatal("expected error")
+	}
+	if _, err := svc.StartAt(IntentLogin, "", "http://evil.example/steal"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestStartAcceptsLoopbackReturn(t *testing.T) {
+	st := memory.New()
+	svc := New(st, &FakeGoogle{Profiles: []Profile{{Email: "a@x.com"}}}, "http://app.test")
+	url, err := svc.StartAt(IntentLogin, "", "http://127.0.0.1:9999/callback?x=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, returnTo, err := svc.FinishAt(context.Background(), mustState(t, url), "code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if returnTo != "http://127.0.0.1:9999/callback" {
+		t.Fatalf("returnTo %s", returnTo)
+	}
+}
+
 func TestTokenRoundTripWithBox(t *testing.T) {
 	st := memory.New()
 	box, err := secret.New("test-key")
