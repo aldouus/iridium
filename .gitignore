@@ -10,3 +10,5 @@ mail.db
 # verify-iridium pane captures (never commit)
 .iridium-evidence/
 **/verify-iridium/snaps/
+
+dist/

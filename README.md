@@ -15,7 +15,7 @@ Go 1.26+ from source:
 
 ```bash
 (cd cli && go install ./cmd/iridium)
-(cd backend && go install ./cmd/server)
+(cd backend && go build -o "$(go env GOPATH)/bin/iridium-server" ./cmd/server)
 ```
 
 Or take a release archive for linux/darwin amd64 or arm64 and put `iridium` (and `iridium-server`, if you want the API) on your `PATH`. Confirm the build:
@@ -25,7 +25,7 @@ iridium --version
 # also accepted: iridium version
 ```
 
-Unstamped `go run` / `go install` builds print `dev` / `none` / `unknown`. Release binaries inject version, commit, and build date via `-ldflags`.
+Unstamped `go run` / `go install` builds stay on `dev` unless the module version is set; commit and date fall back to Go build info when `-ldflags` left the defaults. Release binaries inject version, commit, and build date via `-ldflags`.
 
 ## Release
 
