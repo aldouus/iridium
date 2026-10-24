@@ -1,0 +1,11 @@
+{
+  "name": "Iridium",
+  "install": "bash .cursor/install.sh",
+  "start": "bash .cursor/start.sh",
+  "ports": [
+    {
+      "name": "mail-backend",
+      "port": 8081
+    }
+  ]
+}
