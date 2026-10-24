@@ -21,7 +21,7 @@ func Demo() *Memory {
 		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important, Labels: []string{"compiler"}},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
 		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
-		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://news.local/leave>", ListUnsubPost: "List-Unsubscribe=One-Click"},
+		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://example.com/leave>", ListUnsubPost: "List-Unsubscribe=One-Click"},
 	}}
 }
 

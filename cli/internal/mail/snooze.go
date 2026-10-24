@@ -42,9 +42,9 @@ func (s *SnoozeFile) Until(id string) (time.Time, bool) {
 func (s *SnoozeFile) Set(id string, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	doc := s.read()
-	if doc.Threads == nil {
-		doc.Threads = map[string]string{}
+	doc, err := s.read()
+	if err != nil {
+		return err
 	}
 	doc.Threads[id] = at.Format(time.RFC3339)
 	return s.write(doc)
@@ -53,7 +53,10 @@ func (s *SnoozeFile) Set(id string, at time.Time) error {
 func (s *SnoozeFile) Clear(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	doc := s.read()
+	doc, err := s.read()
+	if err != nil {
+		return err
+	}
 	delete(doc.Threads, id)
 	return s.write(doc)
 }
@@ -73,19 +76,29 @@ func (s *SnoozeFile) Due(now time.Time) []string {
 func (s *SnoozeFile) load() snoozeDoc {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.read()
-}
-
-func (s *SnoozeFile) read() snoozeDoc {
-	raw, err := os.ReadFile(s.path)
+	doc, err := s.read()
 	if err != nil {
 		return snoozeDoc{Threads: map[string]string{}}
 	}
-	var doc snoozeDoc
-	if json.Unmarshal(raw, &doc) != nil || doc.Threads == nil {
-		return snoozeDoc{Threads: map[string]string{}}
-	}
 	return doc
+}
+
+func (s *SnoozeFile) read() (snoozeDoc, error) {
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return snoozeDoc{Threads: map[string]string{}}, nil
+		}
+		return snoozeDoc{}, err
+	}
+	var doc snoozeDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return snoozeDoc{}, err
+	}
+	if doc.Threads == nil {
+		doc.Threads = map[string]string{}
+	}
+	return doc, nil
 }
 
 func (s *SnoozeFile) write(doc snoozeDoc) error {
@@ -96,5 +109,13 @@ func (s *SnoozeFile) write(doc snoozeDoc) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(s.path, raw, 0o600)
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Chmod(s.path, 0o600)
 }

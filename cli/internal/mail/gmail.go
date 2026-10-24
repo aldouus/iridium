@@ -331,14 +331,16 @@ func (g *Gmail) unsubscribe(ctx context.Context, id string) error {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return err
 	}
-	var listUnsub, listPost string
-	for _, msg := range payload.Messages {
-		if v := header(msg.Payload.Headers, "List-Unsubscribe"); v != "" {
-			listUnsub = v
-		}
-		if v := header(msg.Payload.Headers, "List-Unsubscribe-Post"); v != "" {
-			listPost = v
-		}
+	if len(payload.Messages) == 0 {
+		return fmt.Errorf("no unsubscribe")
+	}
+	last := payload.Messages[len(payload.Messages)-1]
+	first := payload.Messages[0]
+	listUnsub := header(last.Payload.Headers, "List-Unsubscribe")
+	listPost := header(last.Payload.Headers, "List-Unsubscribe-Post")
+	if listUnsub == "" {
+		listUnsub = header(first.Payload.Headers, "List-Unsubscribe")
+		listPost = header(first.Payload.Headers, "List-Unsubscribe-Post")
 	}
 	target := ParseUnsub(listUnsub, listPost)
 	if target.Empty() {
@@ -351,16 +353,16 @@ func (g *Gmail) unsubscribe(ctx context.Context, id string) error {
 }
 
 func (g *Gmail) hitUnsub(ctx context.Context, u Unsub) error {
-	rawURL, err := u.SafePOST()
+	d, err := u.dialer(ctx)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader("List-Unsubscribe=One-Click"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.HTTP, strings.NewReader("List-Unsubscribe=One-Click"))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	res, err := g.unsubClient().Do(req)
+	res, err := d.client(g.HTTP).Do(req)
 	if err != nil {
 		return err
 	}
@@ -369,14 +371,6 @@ func (g *Gmail) hitUnsub(ctx context.Context, u Unsub) error {
 		return fmt.Errorf("unsubscribe: %s", res.Status)
 	}
 	return nil
-}
-
-func (g *Gmail) unsubClient() *http.Client {
-	c := *g.HTTP
-	c.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return fmt.Errorf("unsubscribe: redirect refused")
-	}
-	return &c
 }
 
 func (g *Gmail) resolveLabel(ctx context.Context, name string) (string, error) {
@@ -536,11 +530,15 @@ func (g *Gmail) wakeDue(ctx context.Context) error {
 	if g.snooze == nil {
 		return nil
 	}
-	snoozed, err := g.findLabel(ctx, "snoozed")
-	if err != nil {
+	due := g.snooze.Due(time.Now())
+	if len(due) == 0 {
 		return nil
 	}
-	for _, id := range g.snooze.Due(time.Now()) {
+	snoozed, err := g.resolveLabel(ctx, "snoozed")
+	if err != nil {
+		return err
+	}
+	for _, id := range due {
 		if err := g.postModify(ctx, id, []string{"INBOX"}, []string{snoozed}); err != nil {
 			continue
 		}

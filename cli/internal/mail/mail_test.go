@@ -3,7 +3,9 @@ package mail
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -73,7 +75,7 @@ func TestGmailModifyActions(t *testing.T) {
 	}}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
-	fake.unsubURL = "https://lists.example.com/unsub"
+	fake.unsubURL = "https://example.com/unsub"
 	g := NewGmail("tok")
 	g.HTTP = &http.Client{Transport: gmailRewrite{base: http.DefaultTransport, host: srv.URL}}
 	g.snooze = NewSnoozeFile(t.TempDir())
@@ -102,7 +104,7 @@ func TestGmailModifyActions(t *testing.T) {
 	if err := g.Modify(ctx, "tid", ActUnsub); err == nil {
 		t.Fatal("loopback unsubscribe should fail")
 	}
-	fake.unsubURL = "https://lists.example.com/bounce"
+	fake.unsubURL = "https://example.com/bounce"
 	if err := g.Modify(ctx, "tid", ActUnsub); err == nil {
 		t.Fatal("redirect should fail")
 	}
@@ -128,6 +130,41 @@ func TestGmailModifyActions(t *testing.T) {
 	}
 	if !hasModify(modifies, []string{"Label_snooze"}, []string{"INBOX"}) {
 		t.Fatalf("remind: %+v", modifies)
+	}
+}
+
+func TestSafePOSTHosts(t *testing.T) {
+	ctx := context.Background()
+	lookup := func(_ context.Context, host string) ([]net.IP, error) {
+		switch strings.ToLower(strings.TrimRight(host, ".")) {
+		case "127.0.0.1.nip.io":
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		case "example.com":
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		default:
+			return nil, fmt.Errorf("no such host")
+		}
+	}
+	for _, tc := range []struct {
+		host string
+		ok   bool
+	}{
+		{"LOCALHOST", false},
+		{"LocalHost", false},
+		{"localhost.", false},
+		{"ip6-localhost", false},
+		{"127.0.0.1.nip.io", false},
+		{"example.com", true},
+	} {
+		d := &unsubDialer{lookup: lookup}
+		u := Unsub{HTTP: "https://" + tc.host + "/leave", Post: "List-Unsubscribe=One-Click"}
+		err := d.vet(ctx, u)
+		if tc.ok && err != nil {
+			t.Fatalf("%s: %v", tc.host, err)
+		}
+		if !tc.ok && err == nil {
+			t.Fatalf("%s: allowed", tc.host)
+		}
 	}
 }
 
@@ -253,7 +290,7 @@ type gmailRewrite struct {
 }
 
 func (r gmailRewrite) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "gmail.googleapis.com" && req.URL.Host != "lists.example.com" {
+	if req.URL.Host != "gmail.googleapis.com" && req.URL.Host != "example.com" {
 		return r.base.RoundTrip(req)
 	}
 	clone := req.Clone(req.Context())

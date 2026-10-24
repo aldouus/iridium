@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-Sign in, stay on the list. Grace Hopper starts with label `compiler`. News (Other) has a one-click List-Unsubscribe to `news.local`.
+Sign in, stay on the list. Grace Hopper starts with label `compiler`. News (Other) has a one-click List-Unsubscribe to `example.com`.
 
 ## Driving it with tmux
 
@@ -22,7 +22,7 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Tab
 "$SCRIPTS/send.sh" j                # News
 "$SCRIPTS/send.sh" C-u
-"$SCRIPTS/snap.sh" unsub-confirm    # unsubscribe + news.local
+"$SCRIPTS/snap.sh" unsub-confirm    # unsubscribe + example.com
 "$SCRIPTS/send.sh" Escape
 "$SCRIPTS/snap.sh" unsub-cancel     # Weekly brief still there
 "$SCRIPTS/send.sh" C-u
@@ -35,5 +35,5 @@ Type prompt text as individual keys: `send.sh w o r k`.
 ## Gotchas
 
 - `ctrl+u` in a thread is half-page-up.
-- Demo one-click does not fetch `news.local`; it archives after confirm.
+- Demo one-click does not fetch `example.com`; it archives after confirm.
 - `[` does not move the cursor if there is no label to remove.
