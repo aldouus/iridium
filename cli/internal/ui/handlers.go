@@ -336,8 +336,8 @@ func (m Model) handleComposeHeader(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd
 		*field = (*field)[:len(*field)-1]
 		return m, nil
 	}
-	if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
-		*field += string(msg.Runes)
+	if t := typedChars(msg, k); t != "" {
+		*field += t
 	}
 	return m, nil
 }
@@ -513,10 +513,20 @@ func (m Model) handlePrompt(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		m.prompt = m.prompt[:len(m.prompt)-1]
 		return m, nil
 	}
-	if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
-		m.prompt += string(msg.Runes)
+	if t := typedChars(msg, k); t != "" {
+		m.prompt += t
 	}
 	return m, nil
+}
+
+func typedChars(msg tea.KeyMsg, k string) string {
+	if len(msg.Runes) > 0 && msg.Type == tea.KeyRunes {
+		return string(msg.Runes)
+	}
+	if len(k) == 1 {
+		return k
+	}
+	return ""
 }
 
 func (m Model) applyPrompt() (tea.Model, tea.Cmd) {
