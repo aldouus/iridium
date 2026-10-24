@@ -25,8 +25,12 @@ printf '%s\n' '{"access_token":"verify","refresh_token":"verify","expiry":"2099-
 # wait until Ada Lovelace is visible
 "$SCRIPTS/snap.sh" before-logout
 "$SCRIPTS/send.sh" C-k
-"$SCRIPTS/send.sh" logout
-"$SCRIPTS/snap.sh" palette-logout   # command + logout
+# send-keys treats a single arg as a key name; type or move, do not send "logout"
+"$SCRIPTS/send.sh" j
+"$SCRIPTS/send.sh" j
+"$SCRIPTS/send.sh" j
+"$SCRIPTS/send.sh" j
+"$SCRIPTS/snap.sh" palette-logout   # command + logout selected
 "$SCRIPTS/send.sh" Enter
 "$SCRIPTS/snap.sh" after-logout     # Sign in to read your mail.
 test ! -e "$IRIDIUM_CONFIG_DIR/token.json"
