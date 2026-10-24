@@ -415,7 +415,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadList
 	case statusMsg:
 		m.status = string(msg)
-		m.listGen++
+		m.bumpList()
 		if m.screen == screenCompose {
 			return m, nil
 		}

@@ -134,6 +134,11 @@ func (m *Model) dropSearchRune() {
 	m.searchQ = string(r[:len(r)-1])
 }
 
+func (m *Model) bumpList() {
+	m.listGen++
+	m.loadingMore = false
+}
+
 func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.split = split
 	m.cursor = 0
@@ -142,8 +147,7 @@ func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.searching = false
 	m.searchApplied = ""
 	m.nextToken = ""
-	m.loadingMore = false
-	m.listGen++
+	m.bumpList()
 	return m, m.loadList
 }
 
@@ -162,12 +166,12 @@ func (m Model) submitSearch() (tea.Model, tea.Cmd) {
 	m.cursor = 0
 	m.loadingMore = false
 	m.screen = screenList
-	m.listGen++
+	m.bumpList()
 	return m, m.loadList
 }
 
 func (m Model) exitSearch() (tea.Model, tea.Cmd) {
-	m.listGen++
+	m.bumpList()
 	if !m.searching {
 		return m, nil
 	}
@@ -184,7 +188,7 @@ func (m Model) pageMore() (Model, tea.Cmd) {
 	if m.nextToken == "" || m.loadingMore || m.store == nil {
 		return m, nil
 	}
-	m.listGen++
+	m.bumpList()
 	m.loadingMore = true
 	return m, m.loadMore
 }
