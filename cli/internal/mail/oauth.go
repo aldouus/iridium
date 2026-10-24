@@ -25,7 +25,6 @@ var Scopes = []string{
 	"https://www.googleapis.com/auth/calendar",
 }
 
-// ErrNeedSignIn is returned when no usable token exists or refresh is rejected.
 var ErrNeedSignIn = errors.New("session expired — sign in again")
 
 var errClosed = errors.New("signed out")

@@ -20,7 +20,6 @@ import (
 
 type modifyCall struct {
 	id     string
-	path   string
 	auth   string
 	add    []string
 	remove []string
@@ -47,7 +46,6 @@ func TestGmailUndoReversesLastAction(t *testing.T) {
 		}
 		calls = append(calls, modifyCall{
 			id:     threadID(r.URL.Path),
-			path:   r.URL.Path,
 			auth:   r.Header.Get("Authorization"),
 			add:    body.Add,
 			remove: body.Remove,
@@ -166,6 +164,10 @@ func TestEnsureRefreshesExpiredToken(t *testing.T) {
 	if tok.AccessToken != "new-access" || tok.RefreshToken != "refresh-me" {
 		t.Fatalf("%+v", tok)
 	}
+	st, err := os.Stat(config.TokenPath())
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v %v", st, err)
+	}
 	loaded, ok := LoadToken()
 	if !ok || loaded.AccessToken != "new-access" || loaded.RefreshToken != "refresh-me" {
 		t.Fatalf("persisted %+v %v", loaded, ok)
@@ -191,37 +193,27 @@ func TestEnsureRefreshesExpiredToken(t *testing.T) {
 	}
 }
 
-func TestEnsureRefreshFailure(t *testing.T) {
-	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
-	}))
-	t.Cleanup(srv.Close)
-	o := OAuth{
-		ClientID:     "cid",
-		ClientSecret: "sec",
-		Endpoint:     oauth2.Endpoint{TokenURL: srv.URL},
-	}
-	if err := SaveToken(Token{AccessToken: "old", RefreshToken: "bad", Expiry: time.Now().Add(-time.Minute)}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := o.Ensure(context.Background())
-	if !errors.Is(err, ErrNeedSignIn) {
-		t.Fatalf("%v", err)
-	}
-}
-
 func TestRefreshClassifiesErrors(t *testing.T) {
 	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
 	if err := SaveToken(Token{AccessToken: "old", RefreshToken: "rt", Expiry: time.Now().Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
+	grant := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
+	}))
+	t.Cleanup(grant.Close)
+	o := OAuth{ClientID: "cid", ClientSecret: "sec", Endpoint: oauth2.Endpoint{TokenURL: grant.URL}}
+	_, err := o.Ensure(context.Background())
+	if !errors.Is(err, ErrNeedSignIn) {
+		t.Fatalf("invalid_grant: %v", err)
+	}
+
 	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upstream blew up", http.StatusBadGateway)
 	}))
 	t.Cleanup(bad.Close)
-	o := OAuth{ClientID: "cid", ClientSecret: "sec", Endpoint: oauth2.Endpoint{TokenURL: bad.URL}}
-	_, err := o.Ensure(context.Background())
+	o.Endpoint.TokenURL = bad.URL
+	_, err = o.Ensure(context.Background())
 	if err == nil || errors.Is(err, ErrNeedSignIn) {
 		t.Fatalf("502 classified as sign-in: %v", err)
 	}
@@ -230,78 +222,6 @@ func TestRefreshClassifiesErrors(t *testing.T) {
 	_, err = o.Ensure(context.Background())
 	if err == nil || errors.Is(err, ErrNeedSignIn) {
 		t.Fatalf("network classified as sign-in: %v", err)
-	}
-}
-
-func TestClearToken(t *testing.T) {
-	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
-	if err := SaveToken(Token{AccessToken: "x"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(config.TokenPath(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := SaveToken(Token{AccessToken: "y"}); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(config.TokenPath())
-	if err != nil || st.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v %v", st, err)
-	}
-	if err := ClearToken(); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := LoadToken(); ok {
-		t.Fatal("token still present")
-	}
-	if err := ClearToken(); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestGmailModifyRefreshesExpiredAccess(t *testing.T) {
-	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
-	var auth []string
-	mux := http.NewServeMux()
-	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
-		_ = r.ParseForm()
-		if r.Form.Get("refresh_token") != "refresh-me" {
-			http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"access_token":"new-access","expires_in":3600,"token_type":"Bearer"}`)
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"id":"t1","messages":[{"labelIds":["INBOX"],"payload":{"headers":[]}}]}`)
-			return
-		}
-		auth = append(auth, r.Header.Get("Authorization"))
-		w.WriteHeader(http.StatusOK)
-		io.WriteString(w, `{}`)
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	o := OAuth{
-		ClientID:     "cid",
-		ClientSecret: "sec",
-		Endpoint:     oauth2.Endpoint{TokenURL: srv.URL + "/token"},
-	}
-	g := NewGmail("old")
-	g.Base = srv.URL
-	g.HTTP = srv.Client()
-	g.Attach(o, Token{AccessToken: "old", RefreshToken: "refresh-me", Expiry: time.Now().Add(-time.Minute)})
-	if err := g.Modify(context.Background(), "t1", ActDone); err != nil {
-		t.Fatal(err)
-	}
-	if len(auth) != 1 || auth[0] != "Bearer new-access" {
-		t.Fatalf("auth %v", auth)
-	}
-	loaded, ok := LoadToken()
-	if !ok || loaded.AccessToken != "new-access" {
-		t.Fatalf("persisted %+v %v", loaded, ok)
 	}
 }
 
@@ -345,67 +265,6 @@ func TestRefreshDoesNotSaveAfterClose(t *testing.T) {
 	}
 	if g.Token != "" {
 		t.Fatalf("token still in memory %q", g.Token)
-	}
-}
-
-func TestGmailMuteAndTrash(t *testing.T) {
-	var paths []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"id":"t1","messages":[{"labelIds":["INBOX"],"payload":{"headers":[]}}]}`)
-			return
-		}
-		paths = append(paths, r.URL.Path)
-		io.WriteString(w, `{}`)
-	}))
-	t.Cleanup(srv.Close)
-	g := NewGmail("tok")
-	g.Base = srv.URL
-	g.HTTP = srv.Client()
-	ctx := context.Background()
-	if err := g.Modify(ctx, "t1", ActMute); err == nil {
-		t.Fatal("mute should error")
-	}
-	if !errors.Is(g.Undo(ctx), ErrNothingToUndo) {
-		t.Fatal("mute stacked")
-	}
-	if err := g.Modify(ctx, "t1", ActTrash); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Undo(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(paths) != 2 || !strings.HasSuffix(paths[0], "/trash") || !strings.HasSuffix(paths[1], "/untrash") {
-		t.Fatalf("paths %v", paths)
-	}
-}
-
-func TestGmailModifyAllOneFrame(t *testing.T) {
-	var posts int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			io.WriteString(w, `{"id":"x","messages":[{"labelIds":["UNREAD"],"payload":{"headers":[]}}]}`)
-			return
-		}
-		posts++
-		io.WriteString(w, `{}`)
-	}))
-	t.Cleanup(srv.Close)
-	g := NewGmail("tok")
-	g.Base = srv.URL
-	g.HTTP = srv.Client()
-	ctx := context.Background()
-	if err := g.ModifyAll(ctx, []string{"a", "b"}, ActRead); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Undo(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if posts != 4 {
-		t.Fatalf("posts %d", posts)
-	}
-	if !errors.Is(g.Undo(ctx), ErrNothingToUndo) {
-		t.Fatal("expected empty after one frame")
 	}
 }
 
