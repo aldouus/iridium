@@ -122,11 +122,12 @@ func (m Model) viewCompose() string {
 		title = "Reply"
 	}
 	to, cc := m.replyAddresses()
-	meta := m.styles.Muted.Render("To  " + to)
+	ink := termInk{}
+	meta := ink.faint("To  " + to)
 	if cc != "" {
-		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)
+		meta += "\n" + ink.faint("Cc  "+cc)
 	}
-	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
+	return ink.bold(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + ink.faint("ctrl+enter send  esc")
 }
 
 func overlayBox(inner, under string, width, height int) string {

@@ -259,8 +259,8 @@ func (v threadView) headerLines(subject, context string) string {
 	ink := termInk{}
 	col := v.columnWidth()
 	pad := strings.Repeat(" ", v.columnPad())
-	subj := ink.bold(mail.Truncate(subject, col))
-	ctx := ink.faint(mail.Truncate(context, col))
+	subj := ink.bold(clip(subject, col))
+	ctx := ink.faint(clip(context, col))
 	return pad + subj + "\n" + pad + ctx
 }
 
@@ -427,11 +427,11 @@ func (r cardRenderer) header(who, date string, inner int) string {
 	if nameW < 1 {
 		nameW = 1
 	}
-	name := mail.Truncate(who, nameW)
+	name := clip(who, nameW)
 	gap := inner - utf8.RuneCountInString(name) - dateW
 	if gap < 1 && date != "" {
 		gap = 1
-		name = mail.Truncate(who, inner-dateW-1)
+		name = clip(who, inner-dateW-1)
 		gap = inner - utf8.RuneCountInString(name) - dateW
 	}
 	if gap < 0 {
@@ -452,7 +452,21 @@ func (r cardRenderer) footer(msg mail.Message, inner int) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return r.ink.faint(mail.Truncate(strings.Join(parts, "  ·  "), inner))
+	return r.ink.faint(clip(strings.Join(parts, "  ·  "), inner))
+}
+
+func clip(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	runes := []rune(s)
+	if n < 2 {
+		return string(runes[:n])
+	}
+	return string(runes[:n-1]) + "…"
 }
 
 func cardDate(s string) string {
