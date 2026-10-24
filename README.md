@@ -9,6 +9,34 @@ A keyboard-first, offline-capable Gmail client. The mailbox lives on the device.
 | [backend/](./backend/) | Go/Gin API + websocket feed |
 | [cli/](./cli/) | Terminal client |
 
+## Install
+
+Go 1.26+ from source:
+
+```bash
+(cd cli && go install ./cmd/iridium)
+(cd backend && go install ./cmd/server)
+```
+
+Or take a release archive for linux/darwin amd64 or arm64 and put `iridium` (and `iridium-server`, if you want the API) on your `PATH`. Confirm the build:
+
+```bash
+iridium --version
+# also accepted: iridium version
+```
+
+Unstamped `go run` / `go install` builds print `dev` / `none` / `unknown`. Release binaries inject version, commit, and build date via `-ldflags`.
+
+## Release
+
+[GoReleaser](https://goreleaser.com) builds `iridium` and `iridium-server` for linux and darwin (amd64, arm64) plus checksums. Snapshot only — this does not publish, tag, or upload:
+
+```bash
+goreleaser release --snapshot --clean
+```
+
+Artifacts land in `dist/`.
+
 ## Accounts
 
 - Gmail / Google Workspace first.
