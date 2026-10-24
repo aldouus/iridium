@@ -16,13 +16,16 @@ type cmdItem struct {
 
 func commandItems() []cmdItem {
 	return []cmdItem{
-		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { m.openCompose(false, false); return m, nil }},
+		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) {
+			m.overlay = overlayNone
+			return m.openNewMessage()
+		}},
 		{"search", "/", "find", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlaySearch; return m, nil }},
 		{"shortcuts", "?", "help", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayHelp; return m, nil }},
 		{"undo", "z", "unsend", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m, m.undoCmd() }},
 		{"mark done", "e", "archive", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActDone) }},
 		{"mark not done", "shift+e", "unarchive", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUndone) }},
-		{"remind me", "h", "snooze", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActRemind) }},
+		{"remind me", "h", "snooze", func(m Model) (tea.Model, tea.Cmd) { return m.openRemind() }},
 		{"star", "s", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActStar) }},
 		{"read or unread", "u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.handleList(keys.ReadUnread) }},
 		{"trash", "#", "delete", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActTrash) }},
@@ -31,7 +34,7 @@ func commandItems() []cmdItem {
 		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUnsub) }},
 		{"label", "l", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("label") }},
 		{"move", "v", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("move") }},
-		{"reply all", "enter", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; m.openCompose(true, false); return m, nil }},
+		{"reply all", "shift+r", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.openReplyAll() }},
 		{"reply", "r", "", func(m Model) (tea.Model, tea.Cmd) {
 			m.overlay = overlayNone
 			m.openCompose(false, false)

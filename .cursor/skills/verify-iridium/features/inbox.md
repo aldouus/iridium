@@ -5,6 +5,7 @@
 - Tabs `Important` and `Other` (active tab uses the accent underline)
 - One row per thread: sender, subject, first-line snippet (`rowLine`)
 - Demo Important: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News
+- Grace Hopper starts with label `compiler` (visible on the row); labels and remind times share the snippet column
 - `j`/`k` (and arrows) move the cursor; `Tab` / `Shift+Tab` switch Important ↔ Other
 - `e` marks done and drops the row from Important; `z` undoes in demo
 - `/` search overlay (`/` + query at the bottom); empty list shows `no messages`

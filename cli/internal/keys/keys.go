@@ -53,9 +53,10 @@ const (
 	FilterUnread  = "shift+u"
 	FilterStarred = "shift+s"
 	FilterImp     = "shift+i"
-	FilterNoReply = "shift+r"
+	ReplyAllKey   = "shift+r"
 	Quit          = "ctrl+c"
 	Send          = "ctrl+enter"
+	SendAlt       = "ctrl+s"
 	SendDone      = "ctrl+shift+enter"
 
 	ScrollDown = "j"
@@ -78,6 +79,12 @@ func Normalize(s string) string {
 		return Back
 	case "ctrl+c":
 		return Quit
+	case "Y":
+		return RemoveAll
+	case "R":
+		return ReplyAllKey
+	case "ctrl+s":
+		return SendAlt
 	default:
 		return s
 	}

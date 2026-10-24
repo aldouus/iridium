@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -17,10 +18,10 @@ type Memory struct {
 func Demo() *Memory {
 	return &Memory{threads: []Thread{
 		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
-		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important},
+		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important, Labels: []string{"compiler"}},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
 		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
-		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other},
+		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://news.local/leave>"},
 	}}
 }
 
@@ -92,26 +93,9 @@ func (m *Memory) Modify(_ context.Context, id string, act Action) error {
 			continue
 		}
 		m.snapshot()
-		switch act {
-		case ActDone:
-			m.threads[i].Done = true
-			m.threads[i].Unread = false
-		case ActUndone:
-			m.threads[i].Done = false
-		case ActStar:
-			m.threads[i].Starred = !t.Starred
-		case ActRead:
-			m.threads[i].Unread = false
-		case ActUnread:
-			m.threads[i].Unread = true
-		case ActTrash:
-			m.threads[i].Trash = true
-		case ActSpam:
-			m.threads[i].Spam = true
-		case ActMute:
-			m.threads[i].Muted = true
-		case ActRemind:
-			m.threads[i].Remind = time.Now().Add(3 * time.Hour)
+		if err := m.threads[i].apply(act); err != nil {
+			m.history = m.history[:len(m.history)-1]
+			return err
 		}
 		return nil
 	}
@@ -141,6 +125,101 @@ func (m *Memory) Send(_ context.Context, req SendReq) error {
 		}
 	}
 	return nil
+}
+
+func (t *Thread) apply(act Action) error {
+	switch act.Kind() {
+	case ActDone:
+		t.Done = true
+		t.Unread = false
+	case ActUndone:
+		t.Done = false
+	case ActStar:
+		t.Starred = !t.Starred
+	case ActRead:
+		t.Unread = false
+	case ActUnread:
+		t.Unread = true
+	case ActTrash:
+		t.Trash = true
+	case ActSpam:
+		t.Spam = true
+	case ActMute:
+		t.Muted = true
+	case ActRemind:
+		until := time.Now().Add(3 * time.Hour)
+		if arg := act.Arg(); arg != "" {
+			parsed, err := time.Parse(time.RFC3339, arg)
+			if err != nil {
+				return err
+			}
+			until = parsed
+		}
+		t.Remind = until
+	case ActLabel:
+		name := strings.TrimSpace(act.Arg())
+		if name == "" {
+			return fmt.Errorf("need a label")
+		}
+		t.AddLabel(name)
+	case ActMove:
+		name := strings.TrimSpace(act.Arg())
+		if name == "" {
+			return fmt.Errorf("need a destination")
+		}
+		if sp, ok := LookupSplit(name); ok {
+			t.moveTo(sp)
+			break
+		}
+		t.AddLabel(name)
+		t.Done = true
+		t.Unread = false
+	case ActRemoveLabel:
+		if act.Arg() != "*" && act.Arg() != "" && !t.HasLabel(act.Arg()) && len(t.Labels) == 0 {
+			return fmt.Errorf("no labels")
+		}
+		if act.Arg() == "*" || act.Arg() == "" {
+			if len(t.Labels) == 0 {
+				return fmt.Errorf("no labels")
+			}
+		}
+		t.DropLabel(act.Arg())
+	case ActUnsub:
+		if t.ListUnsub == "" {
+			return fmt.Errorf("no unsubscribe")
+		}
+		t.Muted = true
+		t.Done = true
+		t.Unread = false
+	}
+	return nil
+}
+
+func (t *Thread) moveTo(sp Split) {
+	switch sp {
+	case TrashBox:
+		t.Trash = true
+	case SpamBox:
+		t.Spam = true
+	case Done:
+		t.Done = true
+		t.Unread = false
+	case Muted:
+		t.Muted = true
+	case Starred:
+		t.Starred = true
+	case Drafts:
+		t.Draft = true
+	case Sent:
+		t.SentBox = true
+	case Important, Other:
+		t.Split = sp
+		t.Done = false
+		t.Trash = false
+		t.Spam = false
+		t.Draft = false
+		t.SentBox = false
+	}
 }
 
 func (m *Memory) Undo(_ context.Context) error {

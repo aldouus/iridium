@@ -19,7 +19,11 @@ func rowLine(th theme.Styles, t mail.Thread, width int, active bool) string {
 	snipW := max(10, width-senderW-subjW-4)
 	sender := pad(mail.Truncate(displaySender(t.Sender), senderW), senderW)
 	subj := pad(mail.Truncate(t.Subject, subjW), subjW)
-	snip := pad(mail.Truncate(t.Snippet, snipW), snipW)
+	snipSrc := t.Snippet
+	if tag := t.Tag(); tag != "" {
+		snipSrc = tag + "  " + t.Snippet
+	}
+	snip := pad(mail.Truncate(snipSrc, snipW), snipW)
 	line := sender + "  " + subj + "  " + snip
 	st := th.Row
 	if active {

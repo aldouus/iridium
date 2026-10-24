@@ -31,38 +31,53 @@ const (
 	overlayCommand
 	overlaySearch
 	overlayPrompt
+	overlayRemind
+)
+
+type composeFocus int
+
+const (
+	focusTo composeFocus = iota
+	focusCc
+	focusSubject
+	focusBody
 )
 
 type Model struct {
-	cfg      config.Config
-	theme    theme.Theme
-	styles   theme.Styles
-	store    mail.Store
-	screen   screen
-	overlay  overlay
-	width    int
-	height   int
-	split    mail.Split
-	filter   string
-	list     []mail.Thread
-	cursor   int
-	thread   mail.Thread
-	vp       viewport.Model
-	compose  textarea.Model
-	status   string
-	err      string
-	gChord   bool
-	authing  bool
-	selected map[string]bool
-	cmdQuery string
-	cmdIdx   int
-	searchQ  string
-	prompt   string
-	promptTo string
-	replyAll bool
-	forward  bool
-	lastID   string
-	lastAct  mail.Action
+	cfg          config.Config
+	theme        theme.Theme
+	styles       theme.Styles
+	store        mail.Store
+	screen       screen
+	overlay      overlay
+	width        int
+	height       int
+	split        mail.Split
+	filter       string
+	list         []mail.Thread
+	cursor       int
+	thread       mail.Thread
+	vp           viewport.Model
+	compose      textarea.Model
+	status       string
+	err          string
+	gChord       bool
+	authing      bool
+	selected     map[string]bool
+	cmdQuery     string
+	cmdIdx       int
+	searchQ      string
+	prompt       string
+	promptTo     string
+	replyAll     bool
+	forward      bool
+	composeFocus composeFocus
+	composeTo    string
+	composeCc    string
+	composeSubj  string
+	remindIdx    int
+	lastID       string
+	lastAct      mail.Action
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -156,7 +171,7 @@ func (m Model) modify(act mail.Action) tea.Cmd {
 				return statusMsg(err.Error())
 			}
 		}
-		return statusMsg(string(act))
+		return statusMsg(act.Status())
 	}
 }
 

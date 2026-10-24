@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 
@@ -30,6 +31,8 @@ func (m Model) View() string {
 		return body + "\n" + m.styles.Accent.Render("/"+m.searchQ)
 	case overlayPrompt:
 		return body + "\n" + m.styles.Accent.Render(m.promptTo+": "+m.prompt)
+	case overlayRemind:
+		return overlayBox(m.viewRemind(), body, m.width, m.height)
 	}
 	return body
 }
@@ -108,12 +111,34 @@ func (m Model) viewCompose() string {
 	} else if m.thread.ID != "" {
 		title = "Reply"
 	}
-	to, cc := mail.Recipients(m.thread, m.replyAll)
-	meta := m.styles.Muted.Render("To  " + to)
-	if cc != "" {
-		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)
+	headers := m.headerLine("To", m.composeTo, m.composeFocus == focusTo) + "\n" +
+		m.headerLine("Cc", m.composeCc, m.composeFocus == focusCc) + "\n" +
+		m.headerLine("Subject", m.composeSubj, m.composeFocus == focusSubject)
+	return m.styles.Title.Render(title) + "\n" + headers + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter / ctrl+s send  tab fields  esc")
+}
+
+func (m Model) headerLine(name, value string, focus bool) string {
+	line := name + "  " + value
+	if focus {
+		return m.styles.Accent.Render(line)
 	}
-	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
+	return m.styles.Muted.Render(line)
+}
+
+func (m Model) viewRemind() string {
+	var b strings.Builder
+	b.WriteString(m.styles.Title.Render("remind"))
+	b.WriteByte('\n')
+	for i, opt := range remindOptions(time.Now()) {
+		line := opt.Line()
+		if i == m.remindIdx {
+			b.WriteString(m.styles.RowActive.Render("> " + line))
+		} else {
+			b.WriteString(m.styles.Row.Render("  " + line))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func overlayBox(inner, under string, width, height int) string {

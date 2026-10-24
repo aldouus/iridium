@@ -106,6 +106,9 @@ func TestThreadEnterReplyAllAndDone(t *testing.T) {
 	if !strings.Contains(m.View(), "Reply all") {
 		t.Fatalf("title:\n%s", m.View())
 	}
+	if !strings.Contains(m.View(), "To") || !strings.Contains(m.View(), "Subject") || !strings.Contains(m.View(), "ctrl+s") {
+		t.Fatalf("headers:\n%s", m.View())
+	}
 }
 
 func TestVimScrollKeys(t *testing.T) {

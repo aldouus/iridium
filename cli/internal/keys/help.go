@@ -7,7 +7,7 @@ undo             z
 back             esc
 next / prev      j / k
 open             enter
-reply all        enter (thread)
+reply all        enter (thread) / shift+r
 reply            r
 forward          f
 done             e
@@ -18,7 +18,7 @@ read / unread    u
 trash            #
 spam             !
 mute             shift+m
-unsubscribe      ctrl+u
+unsubscribe      ctrl+u (list)
 label            l
 remove label     y
 remove + next    [
@@ -46,9 +46,8 @@ go all           g a
 filter unread    shift+u
 filter starred   shift+s
 filter important shift+i
-filter no reply  shift+r
 scroll           j k  ctrl+d/u  ctrl+f/b  g G  space
 quit             ctrl+c
-send             ctrl+enter
+send             ctrl+enter / ctrl+s
 send + done      ctrl+shift+enter
 `

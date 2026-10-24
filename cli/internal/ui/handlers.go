@@ -79,23 +79,9 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case overlayPrompt:
-		if k == keys.Back {
-			m.overlay = overlayNone
-			return m, nil
-		}
-		if k == keys.Open {
-			m.overlay = overlayNone
-			m.status = m.promptTo + " " + m.prompt
-			return m, nil
-		}
-		if k == "backspace" && m.prompt != "" {
-			m.prompt = m.prompt[:len(m.prompt)-1]
-			return m, nil
-		}
-		if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
-			m.prompt += string(msg.Runes)
-		}
-		return m, nil
+		return m.handlePrompt(msg, k)
+	case overlayRemind:
+		return m.handleRemind(k)
 	}
 	return m, nil
 }
@@ -193,7 +179,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Mute:
 		return m.act(mail.ActMute)
 	case keys.Remind:
-		return m.act(mail.ActRemind)
+		return m.openRemind()
 	case keys.Unsubscribe:
 		return m.act(mail.ActUnsub)
 	case keys.Undo:
@@ -201,11 +187,17 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Search:
 		m.overlay = overlaySearch
 	case keys.Compose:
-		m.openCompose(false, false)
+		return m.openNewMessage()
 	case keys.Label:
 		return m.openPrompt("label")
-	case keys.RemoveLabel, keys.RemoveNext, keys.RemovePrev, keys.RemoveAll:
-		m.status = "label removed"
+	case keys.RemoveLabel:
+		return m.removeLabels(false, 0)
+	case keys.RemoveNext:
+		return m.removeLabels(false, 1)
+	case keys.RemovePrev:
+		return m.removeLabels(false, -1)
+	case keys.RemoveAll:
+		return m.removeLabels(true, 0)
 	case keys.Move:
 		return m.openPrompt("move")
 	case keys.FilterUnread:
@@ -214,8 +206,8 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		return m.toggleFilter("starred")
 	case keys.FilterImp:
 		return m.toggleFilter("important")
-	case keys.FilterNoReply:
-		m.status = "no reply"
+	case keys.ReplyAllKey:
+		return m.openReplyAll()
 	case keys.Back:
 		m.selected = map[string]bool{}
 		m.searchQ = ""
@@ -253,7 +245,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	case keys.Mute:
 		return m.act(mail.ActMute)
 	case keys.Remind:
-		return m.act(mail.ActRemind)
+		return m.openRemind()
 	case keys.Undo:
 		return m, m.undoCmd()
 	case keys.Compose:
@@ -266,6 +258,13 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		return m.openPrompt("label")
 	case keys.Move:
 		return m.openPrompt("move")
+	case keys.RemoveLabel, keys.RemoveNext, keys.RemovePrev:
+		return m.removeLabels(false, 0)
+	case keys.RemoveAll:
+		return m.removeLabels(true, 0)
+	case keys.ReplyAllKey:
+		m.openCompose(true, false)
+		return m, nil
 	case keys.Go:
 		m.gChord = true
 		return m, nil
@@ -305,26 +304,85 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		m.compose.Blur()
 		return m, nil
 	}
-	if k == keys.Send || k == keys.SendDone {
+	if k == keys.Send || k == keys.SendAlt || k == keys.SendDone {
 		return m.sendReply(k == keys.SendDone)
+	}
+	if k == keys.NextSplit || k == "tab" {
+		m.composeFocus = (m.composeFocus + 1) % 4
+		m.syncComposeFocus()
+		return m, nil
+	}
+	if k == keys.PrevSplit {
+		m.composeFocus = (m.composeFocus + 3) % 4
+		m.syncComposeFocus()
+		return m, nil
+	}
+	if m.composeFocus != focusBody {
+		return m.handleComposeHeader(msg, k)
 	}
 	var cmd tea.Cmd
 	m.compose, cmd = m.compose.Update(msg)
 	return m, cmd
 }
 
+func (m Model) handleComposeHeader(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
+	if k == keys.Open {
+		m.composeFocus++
+		m.syncComposeFocus()
+		return m, nil
+	}
+	field := m.composeHeader()
+	if k == "backspace" && *field != "" {
+		*field = (*field)[:len(*field)-1]
+		return m, nil
+	}
+	if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
+		*field += string(msg.Runes)
+	}
+	return m, nil
+}
+
+func (m *Model) composeHeader() *string {
+	switch m.composeFocus {
+	case focusCc:
+		return &m.composeCc
+	case focusSubject:
+		return &m.composeSubj
+	default:
+		return &m.composeTo
+	}
+}
+
+func (m *Model) syncComposeFocus() {
+	if m.composeFocus == focusBody {
+		m.compose.Focus()
+		return
+	}
+	m.compose.Blur()
+}
+
 func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 	body := m.compose.Value()
 	th := m.thread
-	to, cc := mail.Recipients(th, m.replyAll)
-	if m.forward {
-		to = ""
+	to, cc := strings.TrimSpace(m.composeTo), strings.TrimSpace(m.composeCc)
+	subj := strings.TrimSpace(m.composeSubj)
+	if to == "" && cc == "" {
+		to, cc = mail.Recipients(th, m.replyAll)
+		if m.forward {
+			to = ""
+		}
 	}
-	subj := th.Subject
-	if m.forward && subj != "" && !hasPrefixFold(subj, "fwd:") {
-		subj = "Fwd: " + subj
-	} else if subj != "" && !hasPrefixFold(subj, "re:") {
-		subj = "Re: " + subj
+	if subj == "" {
+		subj = th.Subject
+		if m.forward && subj != "" && !hasPrefixFold(subj, "fwd:") {
+			subj = "Fwd: " + subj
+		} else if subj != "" && !hasPrefixFold(subj, "re:") {
+			subj = "Re: " + subj
+		}
+	}
+	if to == "" && cc == "" {
+		m.status = "need a recipient"
+		return m, nil
 	}
 	req := mail.SendReq{ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body, ReplyAll: m.replyAll, AndDone: andDone}
 	m.compose.Blur()
@@ -347,6 +405,25 @@ func hasPrefixFold(s, p string) bool {
 	return strings.HasPrefix(strings.ToLower(s), strings.ToLower(p))
 }
 
+func (m Model) openNewMessage() (tea.Model, tea.Cmd) {
+	m.thread = mail.Thread{}
+	m.openCompose(false, false)
+	return m, nil
+}
+
+func (m Model) openReplyAll() (tea.Model, tea.Cmd) {
+	if m.thread.ID == "" {
+		if cur := m.current(); cur != nil {
+			m.thread = *cur
+		}
+	}
+	if m.thread.ID == "" {
+		return m, nil
+	}
+	m.openCompose(true, false)
+	return m, nil
+}
+
 func (m *Model) openCompose(replyAll, forward bool) {
 	m.screen = screenCompose
 	m.replyAll = replyAll
@@ -356,7 +433,38 @@ func (m *Model) openCompose(replyAll, forward bool) {
 	} else {
 		m.compose.SetValue("")
 	}
-	m.compose.Focus()
+	if m.thread.ID == "" {
+		m.composeTo, m.composeCc, m.composeSubj = "", "", ""
+		m.composeFocus = focusTo
+		m.compose.Placeholder = "Write a message…"
+	} else {
+		to, cc := mail.Recipients(m.thread, replyAll)
+		if forward {
+			to, cc = "", ""
+		}
+		m.composeTo, m.composeCc = to, cc
+		m.composeSubj = replySubject(m.thread.Subject, forward)
+		if forward {
+			m.composeFocus = focusTo
+		} else {
+			m.composeFocus = focusBody
+		}
+		m.compose.Placeholder = "Write a reply…"
+	}
+	m.syncComposeFocus()
+}
+
+func replySubject(subj string, forward bool) string {
+	if subj == "" {
+		return ""
+	}
+	if forward && !hasPrefixFold(subj, "fwd:") {
+		return "Fwd: " + subj
+	}
+	if !forward && !hasPrefixFold(subj, "re:") {
+		return "Re: " + subj
+	}
+	return subj
 }
 
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
@@ -391,4 +499,118 @@ func (m Model) openPrompt(kind string) (tea.Model, tea.Cmd) {
 	m.promptTo = kind
 	m.prompt = ""
 	return m, nil
+}
+
+func (m Model) handlePrompt(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
+	if k == keys.Back {
+		m.overlay = overlayNone
+		return m, nil
+	}
+	if k == keys.Open {
+		return m.applyPrompt()
+	}
+	if k == "backspace" && m.prompt != "" {
+		m.prompt = m.prompt[:len(m.prompt)-1]
+		return m, nil
+	}
+	if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
+		m.prompt += string(msg.Runes)
+	}
+	return m, nil
+}
+
+func (m Model) applyPrompt() (tea.Model, tea.Cmd) {
+	name := strings.TrimSpace(m.prompt)
+	m.overlay = overlayNone
+	if name == "" {
+		m.status = "need a " + m.promptTo
+		return m, nil
+	}
+	act := mail.ActLabel.WithArg(name)
+	if m.promptTo == "move" {
+		act = mail.ActMove.WithArg(name)
+	}
+	return m.act(act)
+}
+
+func (m Model) openRemind() (tea.Model, tea.Cmd) {
+	m.overlay = overlayRemind
+	m.remindIdx = 0
+	return m, nil
+}
+
+func (m Model) handleRemind(k string) (tea.Model, tea.Cmd) {
+	opts := remindOptions(time.Now())
+	switch k {
+	case keys.Back:
+		m.overlay = overlayNone
+		return m, nil
+	case keys.Next, "down":
+		if m.remindIdx < len(opts)-1 {
+			m.remindIdx++
+		}
+		return m, nil
+	case keys.Prev, "up":
+		if m.remindIdx > 0 {
+			m.remindIdx--
+		}
+		return m, nil
+	case keys.Open:
+		m.overlay = overlayNone
+		at := opts[m.remindIdx].At
+		return m.act(mail.ActRemind.WithArg(at.Format(time.RFC3339)))
+	}
+	return m, nil
+}
+
+type remindChoice struct {
+	Name string
+	At   time.Time
+}
+
+func (c remindChoice) Line() string {
+	return c.Name + "  " + c.At.Local().Format("Mon 15:04")
+}
+
+func remindOptions(now time.Time) []remindChoice {
+	return []remindChoice{
+		{Name: "later today", At: now.Add(3 * time.Hour)},
+		{Name: "tomorrow", At: morningOf(now, 1, 9)},
+		{Name: "next week", At: morningOf(now, 7, 9)},
+	}
+}
+
+func morningOf(now time.Time, days, hour int) time.Time {
+	t := now.AddDate(0, 0, days)
+	return time.Date(t.Year(), t.Month(), t.Day(), hour, 0, 0, 0, t.Location())
+}
+
+func (m Model) removeLabels(all bool, move int) (tea.Model, tea.Cmd) {
+	arg := ""
+	if all {
+		arg = "*"
+	} else if cur := m.labelSource(); cur != nil {
+		if n := len(cur.Labels); n > 0 {
+			arg = cur.Labels[n-1]
+		}
+	}
+	next, cmd := m.act(mail.ActRemoveLabel.WithArg(arg))
+	mm, ok := next.(Model)
+	if !ok {
+		return next, cmd
+	}
+	if move > 0 && mm.cursor < len(mm.visible())-1 {
+		mm.cursor++
+	}
+	if move < 0 && mm.cursor > 0 {
+		mm.cursor--
+	}
+	return mm, cmd
+}
+
+func (m *Model) labelSource() *mail.Thread {
+	if m.screen == screenThread && m.thread.ID != "" {
+		return &m.thread
+	}
+	return m.current()
 }
