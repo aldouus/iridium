@@ -128,6 +128,7 @@ func (m Model) handleGo(k string) (tea.Model, tea.Cmd) {
 func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.split = split
 	m.cursor = 0
+	m.list = nil
 	m.screen = screenList
 	m.overlay = overlayNone
 	m.busy = "Loading list…"

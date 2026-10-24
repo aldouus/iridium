@@ -232,8 +232,14 @@ func TestDemoSignedStartsOnList(t *testing.T) {
 	}
 	next, _ := m.Update(listMsg{threads: mustList(t)})
 	m = next.(Model)
-	if !strings.Contains(m.View(), "Ada") {
-		t.Fatalf("list:\n%s", m.View())
+	v := m.View()
+	if !strings.Contains(v, "Ada") {
+		t.Fatalf("list:\n%s", v)
+	}
+	ada := strings.Index(v, "Ada Lovelace")
+	grace := strings.Index(v, "Grace Hopper")
+	if ada < 0 || grace < 0 || strings.Count(v[ada:grace], "\n") != 1 {
+		t.Fatalf("list rows wrapped:\n%s", v)
 	}
 }
 
