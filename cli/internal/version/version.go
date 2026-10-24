@@ -11,15 +11,12 @@ const (
 	defaultDate    = "unknown"
 )
 
-// Stamped via -ldflags at release time. Dev / go run builds keep these defaults
-// until Current fills them from debug.ReadBuildInfo.
 var (
 	version = defaultVersion
 	commit  = defaultCommit
 	date    = defaultDate
 )
 
-// Info is the identity of this binary.
 type Info struct {
 	Version string
 	Commit  string
@@ -59,7 +56,6 @@ func (i *Info) applyBuildInfo() {
 	}
 }
 
-// buildStamp reads VCS identity out of a Go BuildInfo record.
 type buildStamp struct {
 	info *debug.BuildInfo
 }
