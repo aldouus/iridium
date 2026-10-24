@@ -90,11 +90,12 @@ func (m Model) viewList() string {
 }
 
 func (m Model) viewThread() string {
-	head := m.styles.Title.Render(m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
+	s := mail.Sanitizer{}
+	head := m.styles.Title.Render(s.String(m.thread.Subject)) + "\n" + m.styles.Muted.Render(s.String(m.thread.Sender))
 	m.vp.Height = max(3, m.height-3)
 	foot := m.styles.Help.Render("j/k  n/p  o expand  a save  enter reply-all  e done  esc")
 	if m.status != "" {
-		foot = m.styles.Help.Render(m.status)
+		foot = m.styles.Help.Render(s.String(m.status))
 	}
 	return head + "\n" + m.vp.View() + "\n" + foot
 }

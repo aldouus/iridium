@@ -258,6 +258,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp.Height = max(5, msg.Height-3)
 		m.compose.SetWidth(max(20, msg.Width-4))
 		m.compose.SetHeight(max(6, msg.Height/3))
+		if m.screen == screenThread {
+			m.refreshThread()
+		}
 		return m, nil
 	case listMsg:
 		if msg.err != nil {
@@ -275,6 +278,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.err = msg.err.Error()
 			return m, nil
 		}
+		m.status = ""
 		m.thread = msg.thread
 		m.tview = newThreadView(msg.thread, m.styles)
 		m.vp.GotoTop()
@@ -313,14 +317,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) refreshThread() {
-	m.vp.SetContent(m.tview.Render())
-	y := m.tview.focusLine()
-	if y < m.vp.YOffset {
-		m.vp.SetYOffset(y)
+	width := m.vp.Width
+	if width < 20 {
+		width = max(20, m.width)
+	}
+	m.vp.SetContent(m.tview.Render(width))
+	header := m.tview.focusLine()
+	body := m.tview.focusBodyLine()
+	top := m.vp.YOffset
+	bot := top + m.vp.Height
+	if header < top || header >= bot {
+		m.vp.SetYOffset(header)
 		return
 	}
-	if m.vp.Height > 0 && y >= m.vp.YOffset+m.vp.Height {
-		m.vp.SetYOffset(y)
+	if m.tview.focusedOpen() && body >= bot {
+		m.vp.SetYOffset(header)
 	}
 }
 

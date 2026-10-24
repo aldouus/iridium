@@ -2,9 +2,12 @@ package ui
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -227,6 +230,9 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
+	if k != "a" {
+		m.status = ""
+	}
 	switch k {
 	case keys.Back:
 		m.screen = screenList
@@ -290,11 +296,13 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	case keys.ScrollUp, "up":
 		m.vp.LineUp(1)
 	case keys.NextMsg:
-		m.tview.next()
-		m.refreshThread()
+		if m.tview.next() {
+			m.refreshThread()
+		}
 	case keys.PrevMsg:
-		m.tview.prev()
-		m.refreshThread()
+		if m.tview.prev() {
+			m.refreshThread()
+		}
 	case keys.Expand:
 		m.tview.toggle()
 		m.refreshThread()
@@ -308,34 +316,108 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) saveFocusAttachment() (tea.Model, tea.Cmd) {
+	s := mail.Sanitizer{}
 	att, ok := m.tview.attachment()
 	if !ok {
 		m.status = "no attachments"
-		return m, nil
-	}
-	if len(att.Data) == 0 {
-		m.status = "attachment empty"
 		return m, nil
 	}
 	dir := os.Getenv("IRIDIUM_DOWNLOAD_DIR")
 	if dir == "" {
 		dir = filepath.Join(os.TempDir(), "iridium-downloads")
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		m.status = err.Error()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		m.status = s.String(err.Error())
 		return m, nil
 	}
-	name := att.Filename
-	if name == "" {
-		name = "attachment"
-	}
-	path := filepath.Join(dir, filepath.Base(name))
-	if err := os.WriteFile(path, att.Data, 0o644); err != nil {
-		m.status = err.Error()
+	name := s.Filename(att.Filename)
+	if name == "." || name == ".." {
+		m.status = "attachment empty"
 		return m, nil
 	}
-	m.status = "saved " + path
+	f, path, err := openExclusive(dir, name)
+	if err != nil {
+		m.status = s.String(err.Error())
+		return m, nil
+	}
+	n, err := writeAttachment(m.store, att, f)
+	f.Close()
+	if err != nil {
+		os.Remove(path)
+		if strings.Contains(strings.ToLower(err.Error()), "base64") {
+			m.status = s.String(err.Error())
+			return m, nil
+		}
+		m.status = "attachment download failed"
+		return m, nil
+	}
+	if n == 0 {
+		os.Remove(path)
+		if att.Size > 0 {
+			m.status = "attachment download failed"
+		} else {
+			m.status = "attachment empty"
+		}
+		return m, nil
+	}
+	m.status = s.String("saved " + path)
 	return m, nil
+}
+
+type attachmentWriter interface {
+	WriteAttachment(ctx context.Context, messageID, attachmentID string, w io.Writer) error
+}
+
+func writeAttachment(store mail.Store, att mail.Attachment, w io.Writer) (int64, error) {
+	if len(att.Data) > 0 {
+		n, err := w.Write(att.Data)
+		return int64(n), err
+	}
+	if att.AttachmentID == "" {
+		return 0, nil
+	}
+	aw, ok := store.(attachmentWriter)
+	if !ok {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cw := &countingWriter{w: w}
+	if err := aw.WriteAttachment(ctx, att.MessageID, att.AttachmentID, cw); err != nil {
+		return cw.n, err
+	}
+	return cw.n, nil
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func openExclusive(dir, name string) (*os.File, string, error) {
+	for n := 1; n < 10000; n++ {
+		cand := name
+		if n > 1 {
+			ext := filepath.Ext(name)
+			cand = strings.TrimSuffix(name, ext) + "-" + strconv.Itoa(n) + ext
+		}
+		path := filepath.Join(dir, cand)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+		if err == nil {
+			return f, path, nil
+		}
+		if os.IsExist(err) {
+			continue
+		}
+		return nil, "", err
+	}
+	return nil, "", os.ErrExist
 }
 
 func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {

@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 )
@@ -83,14 +84,7 @@ func (m *Memory) Get(_ context.Context, id string) (Thread, error) {
 	defer m.mu.Unlock()
 	for _, t := range m.threads {
 		if t.ID == id {
-			if len(t.Messages) > 0 {
-				msgs := make([]Message, len(t.Messages))
-				for i, msg := range t.Messages {
-					msgs[i] = msg.Normalized()
-				}
-				t.Messages = msgs
-			}
-			return t, nil
+			return t.sanitized(), nil
 		}
 	}
 	return Thread{}, fmt.Errorf("not found")
@@ -164,4 +158,27 @@ func (m *Memory) Undo(_ context.Context) error {
 	m.threads = m.history[len(m.history)-1]
 	m.history = m.history[:len(m.history)-1]
 	return nil
+}
+
+func (m *Memory) WriteAttachment(_ context.Context, messageID, attachmentID string, w io.Writer) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.threads {
+		for _, msg := range t.Messages {
+			if messageID != "" && msg.ID != messageID {
+				continue
+			}
+			for _, a := range msg.Attachments {
+				if attachmentID != "" && a.AttachmentID != attachmentID && a.Filename != attachmentID {
+					continue
+				}
+				if len(a.Data) == 0 {
+					return fmt.Errorf("attachment download failed")
+				}
+				_, err := w.Write(a.Data)
+				return err
+			}
+		}
+	}
+	return fmt.Errorf("attachment download failed")
 }

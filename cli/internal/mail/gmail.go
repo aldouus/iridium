@@ -1,6 +1,8 @@
 package mail
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -133,7 +136,9 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	for _, m := range payload.Messages {
 		root := mimePart{MimeType: m.Payload.MimeType, Filename: m.Payload.Filename, Body: m.Payload.Body, Parts: m.Payload.Parts}
 		e := extractRoot(root)
-		g.fillAttachments(ctx, m.ID, e.atts)
+		for i := range e.atts {
+			e.atts[i].MessageID = m.ID
+		}
 		msg := Message{
 			ID:          m.ID,
 			From:        header(m.Payload.Headers, "From"),
@@ -161,31 +166,49 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	if th.Body == "" {
 		th.Body = last.Snippet
 	}
-	return th, nil
+	return th.sanitized(), nil
 }
 
-func (g *Gmail) fillAttachments(ctx context.Context, messageID string, atts []Attachment) {
-	for i := range atts {
-		atts[i].MessageID = messageID
-		if len(atts[i].Data) > 0 || atts[i].AttachmentID == "" || messageID == "" {
-			continue
-		}
-		raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+url.PathEscape(messageID)+"/attachments/"+url.PathEscape(atts[i].AttachmentID))
-		if err != nil {
-			continue
-		}
-		var body struct {
-			Data string `json:"data"`
-			Size int    `json:"size"`
-		}
-		if json.Unmarshal(raw, &body) != nil {
-			continue
-		}
-		atts[i].Data = decodeB64Bytes(body.Data)
-		if atts[i].Size == 0 {
-			atts[i].Size = body.Size
-		}
+// WriteAttachment streams a Gmail attachmentId payload to w. It does not use the
+// 4MiB JSON cap on get, and it is not called from Get or List.
+func (g *Gmail) WriteAttachment(ctx context.Context, messageID, attachmentID string, w io.Writer) error {
+	if messageID == "" || attachmentID == "" {
+		return fmt.Errorf("attachment download failed")
 	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+url.PathEscape(messageID)+"/attachments/"+url.PathEscape(attachmentID), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.Token)
+	res, err := g.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		io.Copy(io.Discard, res.Body)
+		return fmt.Errorf("gmail: %s", res.Status)
+	}
+	tmp, err := os.CreateTemp("", "iridium-b64-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if err := extractJSONStringField(res.Body, "data", tmp); err != nil {
+		return err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	n, err := decodeB64Reader(tmp, w)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("attachment download failed")
+	}
+	return nil
 }
 
 func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
@@ -310,9 +333,9 @@ func hasLabel(ids []string, want string) bool {
 func messageText(mimeType, body string, parts []mimePart) string {
 	e := extractRoot(mimePart{MimeType: mimeType, Body: mimeBody{Data: body}, Parts: parts})
 	if strings.TrimSpace(e.plain) != "" {
-		return strings.TrimSpace(e.plain)
+		return Sanitizer{}.String(strings.TrimSpace(e.plain))
 	}
-	return htmlText(e.html)
+	return Sanitizer{}.String(richText{}.html(e.html))
 }
 
 func extractRoot(root mimePart) extracted {
@@ -353,10 +376,8 @@ func (p mimePart) collect(e *extracted) {
 }
 
 func (p mimePart) attachment() Attachment {
-	name := p.Filename
-	if name == "" {
-		name = "attachment"
-	}
+	s := Sanitizer{}
+	name := s.Filename(p.Filename)
 	att := Attachment{
 		Filename:     name,
 		MimeType:     p.MimeType,
@@ -364,25 +385,162 @@ func (p mimePart) attachment() Attachment {
 		AttachmentID: p.Body.AttachmentID,
 	}
 	if p.Body.Data != "" {
-		att.Data = decodeB64Bytes(p.Body.Data)
-		if att.Size == 0 {
-			att.Size = len(att.Data)
+		raw, err := decodeB64Bytes(p.Body.Data)
+		if err == nil {
+			att.Data = raw
+			if att.Size == 0 {
+				att.Size = len(att.Data)
+			}
 		}
 	}
 	return att
 }
 
 func decodeB64(s string) string {
-	return string(decodeB64Bytes(s))
+	raw, err := decodeB64Bytes(s)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
 }
 
-func decodeB64Bytes(s string) []byte {
-	raw, err := base64.URLEncoding.DecodeString(s)
-	if err != nil {
-		raw, err = base64.RawURLEncoding.DecodeString(s)
+func decodeB64Bytes(s string) ([]byte, error) {
+	for _, enc := range []*base64.Encoding{
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+	} {
+		if raw, err := enc.DecodeString(s); err == nil {
+			return raw, nil
+		}
 	}
+	return nil, fmt.Errorf("base64 decode")
+}
+
+func decodeB64Reader(r io.ReadSeeker, w io.Writer) (int64, error) {
+	tmp, err := os.CreateTemp("", "iridium-bin-*")
 	if err != nil {
-		return nil
+		return 0, err
 	}
-	return raw
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	var last error
+	for _, enc := range []*base64.Encoding{
+		base64.URLEncoding,
+		base64.RawURLEncoding,
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+	} {
+		if _, err := r.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+		if err := tmp.Truncate(0); err != nil {
+			return 0, err
+		}
+		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+			return 0, err
+		}
+		n, err := io.Copy(tmp, base64.NewDecoder(enc, r))
+		if err == nil {
+			if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+				return 0, err
+			}
+			wn, werr := io.Copy(w, tmp)
+			if werr != nil {
+				return wn, werr
+			}
+			return n, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = fmt.Errorf("base64 decode")
+	}
+	return 0, last
+}
+
+func extractJSONStringField(r io.Reader, key string, w io.Writer) error {
+	br := bufio.NewReader(r)
+	needle := []byte(`"` + key + `"`)
+	var window []byte
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			if err == io.EOF {
+				return fmt.Errorf("gmail attachment: missing %s", key)
+			}
+			return err
+		}
+		window = append(window, b)
+		if len(window) > len(needle) {
+			window = window[len(window)-len(needle):]
+		}
+		if !bytes.Equal(window, needle) {
+			continue
+		}
+		if err := skipJSONColon(br); err != nil {
+			return err
+		}
+		q, err := br.ReadByte()
+		if err != nil {
+			return err
+		}
+		if q != '"' {
+			return fmt.Errorf("gmail attachment: %s not a string", key)
+		}
+		for {
+			c, err := br.ReadByte()
+			if err != nil {
+				return err
+			}
+			if c == '\\' {
+				n, err := br.ReadByte()
+				if err != nil {
+					return err
+				}
+				if n == '"' || n == '\\' || n == '/' {
+					if _, err := w.Write([]byte{n}); err != nil {
+						return err
+					}
+					continue
+				}
+				if _, err := w.Write([]byte{c, n}); err != nil {
+					return err
+				}
+				continue
+			}
+			if c == '"' {
+				return nil
+			}
+			if _, err := w.Write([]byte{c}); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func skipJSONColon(br *bufio.Reader) error {
+	for {
+		c, err := br.ReadByte()
+		if err != nil {
+			return err
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
+		if c == ':' {
+			for {
+				c, err = br.ReadByte()
+				if err != nil {
+					return err
+				}
+				if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+					continue
+				}
+				return br.UnreadByte()
+			}
+		}
+		return fmt.Errorf("gmail attachment: expected ':'")
+	}
 }

@@ -13,7 +13,7 @@ printf '%s\n' "$session" >"$IRIDIUM_SESSION_FILE"
 
 # Isolated session: the binary is the pane process so it owns a real TTY + alt screen.
 tmux new-session -d -s "$session" -x "$IRIDIUM_COLS" -y "$IRIDIUM_ROWS" \
-  "exec '$IRIDIUM_BIN' --demo"
+  "exec env IRIDIUM_DOWNLOAD_DIR=$(printf %q "${IRIDIUM_DOWNLOAD_DIR:-}") '$IRIDIUM_BIN' --demo"
 
 iridium_wait_for "$IRIDIUM_READY_DEFAULT"
 printf '%s\n' "$IRIDIUM_READY_DEFAULT" >"$dest/ready.expect"

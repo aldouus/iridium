@@ -7,77 +7,157 @@ import (
 	"unicode/utf8"
 )
 
+type richText struct{}
+
 func (m Message) Normalized() Message {
+	r := richText{}
+	s := Sanitizer{}
 	raw := m.Body
 	if m.HTML {
-		raw = htmlText(m.Body)
+		raw = r.html(m.Body)
 		m.HTML = false
 	}
+	raw = s.String(raw)
+	m.From = s.String(m.From)
+	m.To = s.String(m.To)
+	m.Date = s.String(m.Date)
 	if strings.TrimSpace(m.Quote) == "" {
-		m.Body, m.Quote = splitQuote(raw)
+		m.Body, m.Quote = r.quote(raw)
 	} else {
 		m.Body = strings.TrimSpace(raw)
+		m.Quote = s.String(m.Quote)
+	}
+	m.Body = s.String(m.Body)
+	m.Quote = s.String(m.Quote)
+	for i := range m.Attachments {
+		m.Attachments[i].Filename = s.Filename(m.Attachments[i].Filename)
 	}
 	return m
 }
 
-func splitQuote(s string) (body, quote string) {
+func (t Thread) sanitized() Thread {
+	s := Sanitizer{}
+	t.Subject = s.String(t.Subject)
+	t.Sender = s.String(t.Sender)
+	t.To = s.String(t.To)
+	t.Cc = s.String(t.Cc)
+	t.Snippet = s.String(t.Snippet)
+	t.Body = s.String(t.Body)
+	if len(t.Messages) > 0 {
+		msgs := make([]Message, len(t.Messages))
+		for i, msg := range t.Messages {
+			msgs[i] = msg.Normalized()
+		}
+		t.Messages = msgs
+	}
+	return t
+}
+
+func (richText) quote(s string) (body, quote string) {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	lines := strings.Split(s, "\n")
-	cut := -1
-	for i, line := range lines {
-		trim := strings.TrimSpace(line)
-		if strings.HasPrefix(trim, ">") {
+	start := trailingQuoteStart(lines)
+	if start < 0 {
+		return strings.TrimSpace(s), ""
+	}
+	return strings.TrimSpace(strings.Join(lines[:start], "\n")), strings.TrimSpace(strings.Join(lines[start:], "\n"))
+}
+
+func trailingQuoteStart(lines []string) int {
+	start := -1
+	last := lastNonEmpty(lines)
+	if last >= 0 && quotedLine(lines[last]) {
+		i := last
+		for i > 0 && (quotedLine(lines[i-1]) || strings.TrimSpace(lines[i-1]) == "") {
+			i--
+		}
+		for i <= last && strings.TrimSpace(lines[i]) == "" {
+			i++
+		}
+		if i <= last && quotedLine(lines[i]) {
 			if i > 0 && wroteLine(lines[i-1]) {
-				cut = i - 1
+				start = i - 1
 			} else {
-				cut = i
+				start = i
+			}
+		}
+	}
+	for i, line := range lines {
+		if originalMessage(line) {
+			if start < 0 || i < start {
+				start = i
 			}
 			break
 		}
-		if wroteLine(line) {
-			cut = i
-			break
+	}
+	return start
+}
+
+func lastNonEmpty(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			return i
 		}
 	}
-	if cut < 0 {
-		return strings.TrimSpace(s), ""
-	}
-	return strings.TrimSpace(strings.Join(lines[:cut], "\n")), strings.TrimSpace(strings.Join(lines[cut:], "\n"))
+	return -1
+}
+
+func quotedLine(s string) bool {
+	return strings.HasPrefix(strings.TrimSpace(s), ">")
 }
 
 func wroteLine(s string) bool {
 	s = strings.TrimSpace(strings.ToLower(s))
-	if !strings.HasPrefix(s, "on ") {
-		return false
-	}
-	return strings.Contains(s, "wrote:") || strings.HasSuffix(s, "wrote")
+	return strings.HasPrefix(s, "on ") && strings.Contains(s, "wrote:")
 }
 
-func htmlText(s string) string {
+func originalMessage(s string) bool {
+	return strings.TrimSpace(s) == "-----Original Message-----"
+}
+
+func (richText) html(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return ""
 	}
 	var b strings.Builder
 	i := 0
-	skip := ""
 	nl := true
 	space := false
-	for i < len(s) {
-		if skip != "" {
-			end := strings.Index(strings.ToLower(s[i:]), skip)
-			if end < 0 {
-				break
+	inPre := false
+	quotes := 0
+	atLine := true
+	writeNL := func() {
+		b.WriteByte('\n')
+		nl, space, atLine = true, false, true
+	}
+	writeRune := func(r rune) {
+		if atLine && quotes > 0 && !(inPre && r == '\n') {
+			for n := 0; n < quotes; n++ {
+				b.WriteString("> ")
 			}
-			i += end + len(skip)
-			skip = ""
-			continue
+			atLine = false
+			nl, space = false, false
 		}
+		if r == '\n' {
+			writeNL()
+			return
+		}
+		b.WriteRune(r)
+		nl, space, atLine = false, false, false
+	}
+	for i < len(s) {
 		if s[i] == '<' {
+			if !tagStart(s[i:]) {
+				writeRune('<')
+				i++
+				continue
+			}
 			j := strings.IndexByte(s[i:], '>')
 			if j < 0 {
-				break
+				writeRune('<')
+				i++
+				continue
 			}
 			tag := s[i+1 : i+j]
 			i += j + 1
@@ -85,32 +165,59 @@ func htmlText(s string) string {
 			switch name {
 			case "script", "style":
 				if !close {
-					skip = "</" + name + ">"
+					end := findCloser(s[i:], name)
+					if end < 0 {
+						continue
+					}
+					i += end
 				}
 			case "br":
-				b.WriteByte('\n')
-				nl, space = true, false
+				writeNL()
 			case "p":
 				if close && b.Len() > 0 {
 					b.WriteString("\n\n")
-					nl, space = true, false
+					nl, space, atLine = true, false, true
 				}
-			case "div", "tr", "table", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre":
+			case "blockquote":
+				if close {
+					if quotes > 0 {
+						quotes--
+					}
+					if b.Len() > 0 && !nl {
+						writeNL()
+					}
+				} else {
+					if b.Len() > 0 && !nl {
+						writeNL()
+					}
+					quotes++
+				}
+			case "pre":
+				if close {
+					inPre = false
+					if b.Len() > 0 && !nl {
+						writeNL()
+					}
+				} else {
+					inPre = true
+					if b.Len() > 0 && !nl {
+						writeNL()
+					}
+				}
+			case "div", "tr", "table", "h1", "h2", "h3", "h4", "h5", "h6":
 				if b.Len() > 0 && !nl {
-					b.WriteByte('\n')
-					nl = true
+					writeNL()
 				}
 				space = false
 			case "li":
 				if !close {
 					if !nl {
-						b.WriteByte('\n')
+						writeNL()
 					}
-					b.WriteString("- ")
-					nl, space = false, false
+					writeRune('-')
+					writeRune(' ')
 				} else if !nl {
-					b.WriteByte('\n')
-					nl = true
+					writeNL()
 				}
 			}
 			continue
@@ -119,31 +226,74 @@ func htmlText(s string) string {
 			ent, n := readEntity(s[i:])
 			i += n
 			for _, r := range ent {
+				if inPre {
+					writeRune(r)
+					continue
+				}
 				if unicode.IsSpace(r) {
 					if !nl && !space {
-						b.WriteByte(' ')
+						writeRune(' ')
 						space = true
 					}
 					continue
 				}
-				b.WriteRune(r)
-				nl, space = false, false
+				writeRune(r)
 			}
 			continue
 		}
 		r, w := utf8.DecodeRuneInString(s[i:])
 		i += w
+		if inPre {
+			writeRune(r)
+			continue
+		}
 		if unicode.IsSpace(r) {
 			if !nl && !space {
-				b.WriteByte(' ')
+				writeRune(' ')
 				space = true
 			}
 			continue
 		}
-		b.WriteRune(r)
-		nl, space = false, false
+		writeRune(r)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func tagStart(s string) bool {
+	if len(s) < 2 {
+		return false
+	}
+	c := s[1]
+	if c == '/' {
+		return len(s) > 2 && tagNameByte(s[2])
+	}
+	return tagNameByte(c) || c == '!' || c == '?'
+}
+
+func tagNameByte(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+func findCloser(s, name string) int {
+	lower := strings.ToLower(s)
+	needle := "</" + name
+	i := 0
+	for i < len(lower) {
+		j := strings.Index(lower[i:], needle)
+		if j < 0 {
+			return -1
+		}
+		j += i
+		k := j + len(needle)
+		for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\n' || s[k] == '\r') {
+			k++
+		}
+		if k < len(s) && s[k] == '>' {
+			return k + 1
+		}
+		i = j + 1
+	}
+	return -1
 }
 
 func tagName(tag string) (name string, close bool) {
