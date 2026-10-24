@@ -9,5 +9,6 @@ Drive these with the scripts in `../scripts/`. Stable strings are taken from `cl
 | [Thread](thread.md) | `Notes from Tuesday` | `Enter` `Escape` `j` |
 | [Help + command](help-command.md) | `shortcuts` / `command` | `?` `ctrl+k` `Escape` |
 | [Compose / reply](compose.md) | `Reply all` | `Enter` (in thread) `Escape` |
+| [Logout](logout.md) | `Sign in to read your mail.` (after) | `ctrl+k` `logout` `Enter` |
 
 `--demo` is the cloud default. Live Gmail needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` and is out of scope for routine verify.

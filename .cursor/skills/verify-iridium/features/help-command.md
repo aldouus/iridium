@@ -4,8 +4,9 @@
 
 - `?` opens the `shortcuts` overlay with `keys.Cheatsheet` (includes `reply all`, `ctrl+k`, `g i`)
 - `Escape` or `?` again closes help
-- `ctrl+k` opens the `command` overlay (`> ` prompt, rows such as `mark done`, `compose`)
+- `ctrl+k` opens the `command` overlay (`> ` prompt, rows such as `mark done`, `compose`, `logout`)
 - Type to filter; `j`/`k` move; `Enter` runs the selected command
+- `logout` (alias `sign out`) clears the stored token and returns to sign-in
 
 ## How to get to it (user POV)
 

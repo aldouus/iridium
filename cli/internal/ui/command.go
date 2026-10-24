@@ -20,6 +20,7 @@ func commandItems() []cmdItem {
 		{"search", "/", "find", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlaySearch; return m, nil }},
 		{"shortcuts", "?", "help", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayHelp; return m, nil }},
 		{"undo", "z", "unsend", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m, m.undoCmd() }},
+		{"logout", "", "sign out", func(m Model) (tea.Model, tea.Cmd) { return m.logout() }},
 		{"mark done", "e", "archive", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActDone) }},
 		{"mark not done", "shift+e", "unarchive", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUndone) }},
 		{"remind me", "h", "snooze", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActRemind) }},

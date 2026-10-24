@@ -212,6 +212,28 @@ func mustList(t *testing.T) []mail.Thread {
 	return list
 }
 
+func TestLogoutClearsTokenAndSignIn(t *testing.T) {
+	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
+	if err := mail.SaveToken(mail.Token{AccessToken: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	m := testModel()
+	m.screen = screenList
+	m.overlay = overlayCommand
+	m.cmdQuery = "logout"
+	next, _ := m.handleCommand(tea.KeyMsg{Type: tea.KeyEnter}, "enter")
+	m = next.(Model)
+	if m.screen != screenSignIn {
+		t.Fatalf("screen %d", m.screen)
+	}
+	if _, ok := mail.LoadToken(); ok {
+		t.Fatal("token still present")
+	}
+	if !strings.Contains(m.View(), "Sign in to read your mail.") {
+		t.Fatalf("%s", m.View())
+	}
+}
+
 func TestComposeSendsReplyAll(t *testing.T) {
 	store := mail.Demo()
 	m := testModel()

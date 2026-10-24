@@ -132,3 +132,4 @@ Standards:
 | Thread | [features/thread.md](features/thread.md) |
 | Help + command palette | [features/help-command.md](features/help-command.md) |
 | Compose / reply | [features/compose.md](features/compose.md) |
+| Logout | [features/logout.md](features/logout.md) |

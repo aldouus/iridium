@@ -359,6 +359,29 @@ func (m *Model) openCompose(replyAll, forward bool) {
 	m.compose.Focus()
 }
 
+func (m Model) logout() (tea.Model, tea.Cmd) {
+	if err := mail.ClearToken(); err != nil {
+		m.overlay = overlayNone
+		m.status = err.Error()
+		return m, nil
+	}
+	m.overlay = overlayNone
+	m.store = nil
+	m.screen = screenSignIn
+	m.list = nil
+	m.thread = mail.Thread{}
+	m.selected = map[string]bool{}
+	m.status = ""
+	m.err = ""
+	m.lastID = ""
+	m.lastAct = ""
+	m.cursor = 0
+	m.split = mail.Important
+	m.searchQ = ""
+	m.filter = ""
+	return m, nil
+}
+
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
 	if ids := m.targetIDs(); len(ids) > 0 {
 		m.lastID = ids[0]

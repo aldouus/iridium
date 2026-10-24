@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -24,10 +25,63 @@ var Scopes = []string{
 	"https://www.googleapis.com/auth/calendar",
 }
 
+// ErrNeedSignIn is returned when no usable token exists or refresh fails.
+var ErrNeedSignIn = errors.New("session expired — sign in again")
+
 type Token struct {
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token"`
 	Expiry       time.Time `json:"expiry"`
+}
+
+func (t Token) expired() bool {
+	if t.AccessToken == "" {
+		return true
+	}
+	if t.Expiry.IsZero() {
+		return false
+	}
+	return !time.Now().Add(10 * time.Second).Before(t.Expiry)
+}
+
+func (t Token) oauth2() *oauth2.Token {
+	return &oauth2.Token{
+		AccessToken:  t.AccessToken,
+		RefreshToken: t.RefreshToken,
+		Expiry:       t.Expiry,
+	}
+}
+
+func (t Token) withOAuth2(tok *oauth2.Token) Token {
+	out := Token{
+		AccessToken:  tok.AccessToken,
+		RefreshToken: tok.RefreshToken,
+		Expiry:       tok.Expiry,
+	}
+	if out.RefreshToken == "" {
+		out.RefreshToken = t.RefreshToken
+	}
+	return out
+}
+
+type OAuth struct {
+	ClientID     string
+	ClientSecret string
+	Endpoint     oauth2.Endpoint
+}
+
+func (o OAuth) config(redirect string) *oauth2.Config {
+	ep := o.Endpoint
+	if ep.AuthURL == "" && ep.TokenURL == "" {
+		ep = google.Endpoint
+	}
+	return &oauth2.Config{
+		ClientID:     o.ClientID,
+		ClientSecret: o.ClientSecret,
+		RedirectURL:  redirect,
+		Scopes:       Scopes,
+		Endpoint:     ep,
+	}
 }
 
 func LoadToken() (Token, bool) {
@@ -53,7 +107,53 @@ func SaveToken(t Token) error {
 	return os.WriteFile(config.TokenPath(), raw, 0o600)
 }
 
+func ClearToken() error {
+	err := os.Remove(config.TokenPath())
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func (o OAuth) Ensure(ctx context.Context) (Token, error) {
+	t, ok := LoadToken()
+	if !ok {
+		return Token{}, ErrNeedSignIn
+	}
+	if !t.expired() {
+		return t, nil
+	}
+	if t.RefreshToken == "" || o.ClientID == "" {
+		return Token{}, ErrNeedSignIn
+	}
+	return o.Refresh(ctx, t)
+}
+
+func (o OAuth) Refresh(ctx context.Context, t Token) (Token, error) {
+	if t.RefreshToken == "" {
+		return Token{}, ErrNeedSignIn
+	}
+	src := o.config("").TokenSource(ctx, &oauth2.Token{
+		AccessToken:  t.AccessToken,
+		RefreshToken: t.RefreshToken,
+		Expiry:       time.Now().Add(-time.Minute),
+	})
+	tok, err := src.Token()
+	if err != nil {
+		return Token{}, fmt.Errorf("%w: %v", ErrNeedSignIn, err)
+	}
+	out := t.withOAuth2(tok)
+	if err := SaveToken(out); err != nil {
+		return Token{}, err
+	}
+	return out, nil
+}
+
 func Login(ctx context.Context, clientID, secret string) (Token, error) {
+	return OAuth{ClientID: clientID, ClientSecret: secret}.Login(ctx)
+}
+
+func (o OAuth) Login(ctx context.Context) (Token, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return Token{}, err
@@ -61,13 +161,7 @@ func Login(ctx context.Context, clientID, secret string) (Token, error) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", port)
-	cfg := &oauth2.Config{
-		ClientID:     clientID,
-		ClientSecret: secret,
-		RedirectURL:  redirect,
-		Scopes:       Scopes,
-		Endpoint:     google.Endpoint,
-	}
+	cfg := o.config(redirect)
 	state := fmt.Sprintf("%d", time.Now().UnixNano())
 	codeCh := make(chan string, 1)
 	errCh := make(chan error, 1)
@@ -103,7 +197,7 @@ func Login(ctx context.Context, clientID, secret string) (Token, error) {
 		if err != nil {
 			return Token{}, err
 		}
-		t := Token{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry}
+		t := Token{}.withOAuth2(tok)
 		return t, SaveToken(t)
 	}
 }

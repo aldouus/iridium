@@ -135,11 +135,14 @@ func (m Model) doAuth() tea.Cmd {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		tok, err := mail.Login(ctx, m.cfg.ClientID, m.cfg.ClientSec)
+		o := mail.OAuth{ClientID: m.cfg.ClientID, ClientSecret: m.cfg.ClientSec}
+		tok, err := o.Login(ctx)
 		if err != nil {
 			return authMsg{err: err}
 		}
-		return authMsg{store: mail.NewGmail(tok.AccessToken)}
+		g := mail.NewGmail(tok.AccessToken)
+		g.Attach(o, tok)
+		return authMsg{store: g}
 	}
 }
 
@@ -336,13 +339,26 @@ func Run(cfg config.Config) error {
 	}
 	var store mail.Store
 	signed := false
+	bootErr := ""
 	if cfg.Demo {
 		store = mail.Demo()
-	} else if tok, ok := mail.LoadToken(); ok && time.Now().Before(tok.Expiry.Add(time.Hour)) {
-		store = mail.NewGmail(tok.AccessToken)
-		signed = true
+	} else {
+		o := mail.OAuth{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSec}
+		tok, err := o.Ensure(context.Background())
+		if err != nil {
+			if _, had := mail.LoadToken(); had {
+				bootErr = err.Error()
+			}
+		} else {
+			g := mail.NewGmail(tok.AccessToken)
+			g.Attach(o, tok)
+			store = g
+			signed = true
+		}
 	}
-	p := tea.NewProgram(New(cfg, th, store, signed), tea.WithAltScreen())
+	m := New(cfg, th, store, signed)
+	m.err = bootErr
+	p := tea.NewProgram(m, tea.WithAltScreen())
 	_, err = p.Run()
 	return err
 }

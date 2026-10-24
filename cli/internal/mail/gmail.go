@@ -12,10 +12,24 @@ import (
 	"time"
 )
 
+type labelChange struct {
+	id     string
+	add    []string
+	remove []string
+}
+
+func (c labelChange) inverse() labelChange {
+	return labelChange{id: c.id, add: c.remove, remove: c.add}
+}
+
 type Gmail struct {
 	Token  string
 	HTTP   *http.Client
+	Base   string
 	splitQ map[Split]string
+	undos  []labelChange
+	oauth  *OAuth
+	saved  Token
 }
 
 func NewGmail(token string) *Gmail {
@@ -124,38 +138,71 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	return th, nil
 }
 
-func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
-	add, remove := []string{}, []string{}
+func (g *Gmail) Attach(o OAuth, t Token) {
+	cp := o
+	g.oauth = &cp
+	g.saved = t
+	g.Token = t.AccessToken
+}
+
+func (g *Gmail) labelsFor(act Action) (add, remove []string, ok bool) {
 	switch act {
 	case ActDone:
-		remove = []string{"INBOX", "UNREAD"}
+		return nil, []string{"INBOX", "UNREAD"}, true
 	case ActUndone:
-		add = []string{"INBOX"}
+		return []string{"INBOX"}, nil, true
 	case ActStar:
-		add = []string{"STARRED"}
+		return []string{"STARRED"}, nil, true
 	case ActUnstar:
-		remove = []string{"STARRED"}
+		return nil, []string{"STARRED"}, true
 	case ActRead:
-		remove = []string{"UNREAD"}
+		return nil, []string{"UNREAD"}, true
 	case ActUnread:
-		add = []string{"UNREAD"}
+		return []string{"UNREAD"}, nil, true
 	case ActTrash:
-		add = []string{"TRASH"}
-		remove = []string{"INBOX"}
+		return []string{"TRASH"}, []string{"INBOX"}, true
 	case ActSpam:
-		add = []string{"SPAM"}
-		remove = []string{"INBOX"}
+		return []string{"SPAM"}, []string{"INBOX"}, true
 	case ActMute:
-		remove = []string{"INBOX"}
+		return nil, []string{"INBOX"}, true
 	default:
-		return nil
+		return nil, nil, false
 	}
+}
+
+func (g *Gmail) usersMe() string {
+	if g.Base != "" {
+		return strings.TrimRight(g.Base, "/") + "/users/me"
+	}
+	return "https://gmail.googleapis.com/gmail/v1/users/me"
+}
+
+func (g *Gmail) bearer(ctx context.Context) (string, error) {
+	if g.oauth != nil && g.saved.expired() {
+		t, err := g.oauth.Refresh(ctx, g.saved)
+		if err != nil {
+			return "", err
+		}
+		g.saved = t
+		g.Token = t.AccessToken
+	}
+	if g.Token == "" {
+		return "", ErrNeedSignIn
+	}
+	return g.Token, nil
+}
+
+func (g *Gmail) applyLabels(ctx context.Context, id string, add, remove []string) error {
 	body, _ := json.Marshal(map[string]any{"addLabelIds": add, "removeLabelIds": remove})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/threads/"+url.PathEscape(id)+"/modify", strings.NewReader(string(body)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.usersMe()+"/threads/"+url.PathEscape(id)+"/modify", strings.NewReader(string(body)))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.Token)
+	token, err := g.bearer(ctx)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := g.HTTP.Do(req)
 	if err != nil {
@@ -165,6 +212,18 @@ func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
 	if res.StatusCode >= 300 {
 		return fmt.Errorf("gmail modify: %s", res.Status)
 	}
+	return nil
+}
+
+func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
+	add, remove, ok := g.labelsFor(act)
+	if !ok {
+		return nil
+	}
+	if err := g.applyLabels(ctx, id, add, remove); err != nil {
+		return err
+	}
+	g.undos = append(g.undos, labelChange{id: id, add: add, remove: remove})
 	return nil
 }
 
@@ -184,7 +243,11 @@ func (g *Gmail) Send(ctx context.Context, req SendReq) error {
 	if err != nil {
 		return err
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+g.Token)
+	token, err := g.bearer(ctx)
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+token)
 	httpReq.Header.Set("Content-Type", "application/json")
 	res, err := g.HTTP.Do(httpReq)
 	if err != nil {
@@ -200,8 +263,18 @@ func (g *Gmail) Send(ctx context.Context, req SendReq) error {
 	return nil
 }
 
-func (g *Gmail) Undo(_ context.Context) error {
-	return fmt.Errorf("nothing to undo")
+func (g *Gmail) Undo(ctx context.Context) error {
+	if len(g.undos) == 0 {
+		return fmt.Errorf("nothing to undo")
+	}
+	last := g.undos[len(g.undos)-1]
+	g.undos = g.undos[:len(g.undos)-1]
+	inv := last.inverse()
+	if err := g.applyLabels(ctx, inv.id, inv.add, inv.remove); err != nil {
+		g.undos = append(g.undos, last)
+		return err
+	}
+	return nil
 }
 
 func (g *Gmail) get(ctx context.Context, rawURL string) ([]byte, error) {
@@ -209,7 +282,11 @@ func (g *Gmail) get(ctx context.Context, rawURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+g.Token)
+	token, err := g.bearer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := g.HTTP.Do(req)
 	if err != nil {
 		return nil, err
