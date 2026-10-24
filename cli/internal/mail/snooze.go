@@ -19,6 +19,11 @@ type snoozeDoc struct {
 	Threads map[string]string `json:"threads"`
 }
 
+type SnoozeDue struct {
+	ID string
+	At time.Time
+}
+
 func NewSnoozeFile(dir string) *SnoozeFile {
 	if dir == "" {
 		dir = config.Dir()
@@ -26,17 +31,22 @@ func NewSnoozeFile(dir string) *SnoozeFile {
 	return &SnoozeFile{path: filepath.Join(dir, "snooze.json")}
 }
 
-func (s *SnoozeFile) Until(id string) (time.Time, bool) {
-	doc := s.load()
+func (s *SnoozeFile) Until(id string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc, err := s.read()
+	if err != nil {
+		return time.Time{}, false, err
+	}
 	raw, ok := doc.Threads[id]
 	if !ok {
-		return time.Time{}, false
+		return time.Time{}, false, nil
 	}
 	t, err := time.Parse(time.RFC3339, raw)
 	if err != nil {
-		return time.Time{}, false
+		return time.Time{}, false, err
 	}
-	return t, true
+	return t, true, nil
 }
 
 func (s *SnoozeFile) Set(id string, at time.Time) error {
@@ -50,37 +60,66 @@ func (s *SnoozeFile) Set(id string, at time.Time) error {
 	return s.write(doc)
 }
 
-func (s *SnoozeFile) Clear(id string) error {
+func (s *SnoozeFile) ClearIf(id string, at time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	doc, err := s.read()
 	if err != nil {
 		return err
 	}
+	raw, ok := doc.Threads[id]
+	if !ok {
+		return nil
+	}
+	got, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return err
+	}
+	if !got.Equal(at) {
+		return nil
+	}
 	delete(doc.Threads, id)
 	return s.write(doc)
 }
 
-func (s *SnoozeFile) Due(now time.Time) []string {
-	doc := s.load()
-	var ids []string
-	for id, raw := range doc.Threads {
-		t, err := time.Parse(time.RFC3339, raw)
-		if err != nil || !t.After(now) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
-func (s *SnoozeFile) load() snoozeDoc {
+func (s *SnoozeFile) Due(now time.Time) ([]SnoozeDue, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	doc, err := s.read()
 	if err != nil {
-		return snoozeDoc{Threads: map[string]string{}}
+		return nil, err
 	}
-	return doc
+	var ids []SnoozeDue
+	for id, raw := range doc.Threads {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, err
+		}
+		if !t.After(now) {
+			ids = append(ids, SnoozeDue{ID: id, At: t})
+		}
+	}
+	return ids, nil
+}
+
+func (s *SnoozeFile) Pending(now time.Time) ([]SnoozeDue, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	var ids []SnoozeDue
+	for id, raw := range doc.Threads {
+		t, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return nil, err
+		}
+		if t.After(now) {
+			ids = append(ids, SnoozeDue{ID: id, At: t})
+		}
+	}
+	return ids, nil
 }
 
 func (s *SnoozeFile) read() (snoozeDoc, error) {

@@ -41,7 +41,7 @@ func LookupDest(name string) Dest {
 		d.Kind, d.Split = DestSplit, Sent
 	case "done":
 		d.Kind, d.Split = DestSplit, Done
-	case "reminders", "remind":
+	case "reminders", "remind", "snoozed", "snooze":
 		d.Kind = DestRemind
 		d.err = "use h to remind"
 	case "muted":

@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,25 +20,25 @@ func TestDemoSplitsAndDone(t *testing.T) {
 	m := Demo()
 	ctx := context.Background()
 	imp, err := m.List(ctx, Important)
-	if err != nil || len(imp) != 3 {
+	if err != nil || len(imp) != 4 {
 		t.Fatalf("important %d %v", len(imp), err)
 	}
 	oth, err := m.List(ctx, Other)
-	if err != nil || len(oth) != 2 {
+	if err != nil || len(oth) != 3 {
 		t.Fatalf("other %d %v", len(oth), err)
 	}
 	if err := m.Modify(ctx, "1", ActDone); err != nil {
 		t.Fatal(err)
 	}
 	imp, _ = m.List(ctx, Important)
-	if len(imp) != 2 {
+	if len(imp) != 3 {
 		t.Fatalf("after done %d", len(imp))
 	}
 	if err := m.Undo(ctx); err != nil {
 		t.Fatal(err)
 	}
 	imp, _ = m.List(ctx, Important)
-	if len(imp) != 3 {
+	if len(imp) != 4 {
 		t.Fatalf("after undo %d", len(imp))
 	}
 }
@@ -73,11 +75,24 @@ func TestGmailModifyActions(t *testing.T) {
 		{"id": "Label_1", "name": "work"},
 		{"id": "Label_snooze", "name": "snoozed"},
 	}}
-	srv := httptest.NewServer(fake)
-	t.Cleanup(srv.Close)
+	api := httptest.NewServer(fake)
+	t.Cleanup(api.Close)
+	unsubSrv := httptest.NewTLSServer(fake)
+	t.Cleanup(unsubSrv.Close)
 	fake.unsubURL = "https://example.com/unsub"
+	unsubLookup = func(_ context.Context, host string) ([]net.IP, error) {
+		if host == "example.com" {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}
+		return nil, fmt.Errorf("no such host")
+	}
+	unsubDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", unsubSrv.Listener.Addr().String())
+	}
+	unsubTLS = &tls.Config{InsecureSkipVerify: true}
+	t.Cleanup(func() { unsubLookup, unsubDial, unsubTLS = nil, nil, nil })
 	g := NewGmail("tok")
-	g.HTTP = &http.Client{Transport: gmailRewrite{base: http.DefaultTransport, host: srv.URL}}
+	g.HTTP = &http.Client{Transport: gmailRewrite{base: http.DefaultTransport, host: api.URL}}
 	g.snooze = NewSnoozeFile(t.TempDir())
 	g.me = NewProfile(t.TempDir())
 	ctx := context.Background()
@@ -139,6 +154,8 @@ func TestSafePOSTHosts(t *testing.T) {
 		switch strings.ToLower(strings.TrimRight(host, ".")) {
 		case "127.0.0.1.nip.io":
 			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		case "mixed.example":
+			return []net.IP{net.ParseIP("93.184.216.34"), net.ParseIP("127.0.0.1")}, nil
 		case "example.com":
 			return []net.IP{net.ParseIP("93.184.216.34")}, nil
 		default:
@@ -154,6 +171,13 @@ func TestSafePOSTHosts(t *testing.T) {
 		{"localhost.", false},
 		{"ip6-localhost", false},
 		{"127.0.0.1.nip.io", false},
+		{"[64:ff9b::7f00:1]", false},
+		{"[64:ff9b:1::7f00:1]", false},
+		{"[2002:7f00:1::]", false},
+		{"0.0.0.1", false},
+		{"[fec0::1]", false},
+		{"100.64.0.1", false},
+		{"mixed.example", false},
 		{"example.com", true},
 	} {
 		d := &unsubDialer{lookup: lookup}
@@ -173,6 +197,59 @@ func TestSafePOSTHosts(t *testing.T) {
 	}
 }
 
+func TestUnsubPOSTProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	t.Setenv("ALL_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+	fake := &gmailFake{}
+	srv := httptest.NewTLSServer(fake)
+	t.Cleanup(srv.Close)
+	unsubLookup = func(_ context.Context, host string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("93.184.216.34")}, nil
+	}
+	unsubDial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
+	}
+	unsubTLS = &tls.Config{InsecureSkipVerify: true}
+	t.Cleanup(func() { unsubLookup, unsubDial, unsubTLS = nil, nil, nil })
+	u := Unsub{HTTP: "https://example.com/unsub", Post: "List-Unsubscribe=One-Click"}
+	if err := u.POST(context.Background()); err != nil {
+		t.Fatalf("proxy env blocked post: %v", err)
+	}
+	if len(fake.unsub) != 1 || fake.unsub[0].Method != http.MethodPost {
+		t.Fatalf("unsub %+v", fake.unsub)
+	}
+	t.Log("ALLOWED example.com with HTTP(S)_PROXY set")
+}
+
+func TestGmailStateRace(t *testing.T) {
+	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
+	fake := &gmailFake{labels: []map[string]string{
+		{"id": "INBOX", "name": "INBOX"},
+		{"id": "Label_1", "name": "work"},
+	}}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+	g := NewGmail("tok")
+	g.HTTP = &http.Client{Transport: gmailRewrite{base: http.DefaultTransport, host: srv.URL}}
+	g.snooze = NewSnoozeFile(t.TempDir())
+	g.me = NewProfile(t.TempDir())
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = g.Get(ctx, "tid")
+			_ = g.Owner()
+			_ = g.ensureProfile(ctx)
+			_ = g.userLabelNames(ctx, []string{"Label_1"})
+		}()
+	}
+	wg.Wait()
+}
+
 type unsubCall struct {
 	Method string
 	Host   string
@@ -180,6 +257,7 @@ type unsubCall struct {
 }
 
 type gmailFake struct {
+	mu       sync.Mutex
 	labels   []map[string]string
 	unsubURL string
 	unsub    []unsubCall
@@ -190,6 +268,8 @@ type gmailFake struct {
 
 func (f *gmailFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.reqs = append(f.reqs, r.Method+" "+r.URL.Path+" "+string(body))
 	switch {
 	case r.URL.Path == "/unsub" || r.URL.Path == "/bounce":
@@ -245,6 +325,8 @@ func (f *gmailFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *gmailFake) modifies() []map[string][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []map[string][]string
 	for _, req := range f.reqs {
 		if !strings.Contains(req, "/modify") {

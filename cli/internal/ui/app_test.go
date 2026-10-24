@@ -220,7 +220,7 @@ func TestComposeSendsReplyAll(t *testing.T) {
 	m.replyAll = true
 	m.thread = mail.Thread{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes"}
 	m.compose.SetValue("looks good")
-	m.composeTo = "Ada Lovelace"
+	m.composeTo = "Ada Lovelace <ada@example.com>"
 	next, cmd := m.handleCompose(tea.KeyMsg{}, "ctrl+enter")
 	m = next.(Model)
 	if cmd == nil {

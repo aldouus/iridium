@@ -46,6 +46,7 @@ type Thread struct {
 	ListUnsubPost string
 	MessageID     string
 	References    string
+	ReplyToHeader string
 }
 
 type SendReq struct {

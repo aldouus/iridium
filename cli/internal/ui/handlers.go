@@ -378,10 +378,12 @@ func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 		m.status = "need a recipient"
 		return m, nil
 	}
-	req := mail.SendReq{
-		ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body,
-		ReplyAll: m.replyAll, AndDone: andDone,
-		InReplyTo: th.MessageID, References: replyRefs(th),
+	req := mail.SendReq{To: to, Cc: cc, Subject: subj, Body: body, AndDone: andDone}
+	if !m.forward {
+		req.ThreadID = th.ID
+		req.ReplyAll = m.replyAll
+		req.InReplyTo = th.MessageID
+		req.References = replyRefs(th)
 	}
 	m.compose.Blur()
 	if m.thread.ID != "" {
@@ -655,56 +657,6 @@ func (m Model) handleHelp(k string) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
-}
-
-func (m Model) openUnsub() (tea.Model, tea.Cmd) {
-	src := m.labelSource()
-	if src == nil {
-		m.status = "no unsubscribe"
-		return m, nil
-	}
-	u := mail.ParseUnsub(src.ListUnsub, src.ListUnsubPost)
-	if u.Empty() {
-		m.status = "no unsubscribe"
-		return m, nil
-	}
-	m.overlay = overlayUnsub
-	m.unsub = u
-	m.unsubID = src.ID
-	return m, nil
-}
-
-func (m Model) handleUnsub(k string) (tea.Model, tea.Cmd) {
-	switch k {
-	case keys.Back:
-		m.overlay = overlayNone
-		return m, nil
-	case keys.Open:
-		return m.confirmUnsub()
-	}
-	return m, nil
-}
-
-func (m Model) confirmUnsub() (tea.Model, tea.Cmd) {
-	m.overlay = overlayNone
-	if m.unsub.MailToOnly() {
-		m.composeTo = m.unsub.MailTo
-		m.composeCc = ""
-		m.composeSubj = "unsubscribe"
-		m.replyAll = false
-		m.forward = false
-		m.screen = screenCompose
-		m.composeFocus = focusBody
-		m.compose.SetValue("")
-		m.compose.Placeholder = "Write a message…"
-		m.syncComposeFocus()
-		return m, nil
-	}
-	if _, err := m.unsub.SafePOST(); err != nil {
-		m.status = err.Error()
-		return m, nil
-	}
-	return m.act(mail.ActUnsub)
 }
 
 func (m Model) owner() string {

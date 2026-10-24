@@ -17,11 +17,13 @@ type Memory struct {
 
 func Demo() *Memory {
 	return &Memory{threads: []Thread{
-		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
-		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important, Labels: []string{"compiler"}},
-		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
-		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
-		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://example.com/leave>", ListUnsubPost: "List-Unsubscribe=One-Click"},
+		{ID: "1", Sender: "Ada Lovelace <ada@example.com>", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
+		{ID: "2", Sender: "Grace Hopper <grace@example.com>", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important, Labels: []string{"compiler"}},
+		{ID: "3", Sender: "Alan Kay <alan@example.com>", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
+		{ID: "6", Sender: "you@local", To: "Ada Lovelace <ada@example.com>", Subject: "Your notes", Snippet: "Here is the draft back.", Body: "you@local\nYour notes\n\nHere is the draft back.", Split: Important},
+		{ID: "4", Sender: "Store <store@example.com>", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
+		{ID: "5", Sender: "News <news@example.com>", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://example.com/leave>", ListUnsubPost: "List-Unsubscribe=One-Click"},
+		{ID: "7", Sender: "Lists <lists@example.com>", To: "you@local", Subject: "Mailing list", Snippet: "Click to leave the list.", Body: "Lists\nMailing list\n\nClick to leave the list.", Split: Other, ListUnsub: "<mailto:leave%40lists.example.com?subject=unsubscribe%20me>"},
 	}}
 }
 
@@ -105,6 +107,9 @@ func (m *Memory) Modify(_ context.Context, id string, act Action) error {
 func (m *Memory) Owner() string { return "you@local" }
 
 func (m *Memory) Send(_ context.Context, req SendReq) error {
+	if _, err := req.RFC822(); err != nil {
+		return err
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.snapshot()
@@ -184,11 +189,11 @@ func (t *Thread) apply(act Action) error {
 		t.DropLabel(act.Arg())
 	case ActUnsub:
 		u := ParseUnsub(t.ListUnsub, t.ListUnsubPost)
-		if u.Empty() {
+		if !u.OffersPOST() {
 			return fmt.Errorf("no unsubscribe")
 		}
-		if _, err := u.SafePOST(); err != nil && !u.MailToOnly() {
-			return err
+		if shown := strings.TrimSpace(act.Arg()); shown != "" && !u.sameHost(Unsub{HTTP: shown, Post: u.Post}.Host()) {
+			return fmt.Errorf("unsubscribe: host changed")
 		}
 		t.Done = true
 		t.Unread = false

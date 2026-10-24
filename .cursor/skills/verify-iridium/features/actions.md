@@ -11,7 +11,7 @@
 
 ## How to get to it (user POV)
 
-Sign in, stay on the list. Grace Hopper starts with label `compiler`. News (Other) has a one-click List-Unsubscribe to `example.com`.
+Sign in, stay on the list. Grace Hopper starts with label `compiler`. News (Other) has a one-click List-Unsubscribe to `example.com`. Lists (Other) is mailto-only. Important includes a self-sent `Your notes`.
 
 ## Driving it with tmux
 
