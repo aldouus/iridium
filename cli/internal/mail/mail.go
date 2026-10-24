@@ -53,12 +53,52 @@ type SendReq struct {
 	AndDone  bool
 }
 
+type ListReq struct {
+	Split      Split
+	Query      string
+	PageToken  string
+	MaxResults int
+}
+
+func (r ListReq) limit(def int) int {
+	if r.MaxResults > 0 {
+		return r.MaxResults
+	}
+	return def
+}
+
+func (r ListReq) combinedQuery(splitQ string) string {
+	extra := strings.TrimSpace(r.Query)
+	switch {
+	case extra == "":
+		return splitQ
+	case splitQ == "":
+		return extra
+	default:
+		return splitQ + " " + extra
+	}
+}
+
+type ListPage struct {
+	Threads       []Thread
+	NextPageToken string
+}
+
 type Store interface {
-	List(ctx context.Context, split Split) ([]Thread, error)
+	List(ctx context.Context, req ListReq) (ListPage, error)
 	Get(ctx context.Context, id string) (Thread, error)
 	Modify(ctx context.Context, id string, act Action) error
 	Send(ctx context.Context, req SendReq) error
 	Undo(ctx context.Context) error
+}
+
+func (t Thread) matchesQuery(q string) bool {
+	q = strings.ToLower(strings.TrimSpace(q))
+	if q == "" {
+		return true
+	}
+	blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet + " " + t.Body)
+	return strings.Contains(blob, q)
 }
 
 type Action string

@@ -34,35 +34,42 @@ const (
 )
 
 type Model struct {
-	cfg      config.Config
-	theme    theme.Theme
-	styles   theme.Styles
-	store    mail.Store
-	screen   screen
-	overlay  overlay
-	width    int
-	height   int
-	split    mail.Split
-	filter   string
-	list     []mail.Thread
-	cursor   int
-	thread   mail.Thread
-	vp       viewport.Model
-	compose  textarea.Model
-	status   string
-	err      string
-	gChord   bool
-	authing  bool
-	selected map[string]bool
-	cmdQuery string
-	cmdIdx   int
-	searchQ  string
-	prompt   string
-	promptTo string
-	replyAll bool
-	forward  bool
-	lastID   string
-	lastAct  mail.Action
+	cfg           config.Config
+	theme         theme.Theme
+	styles        theme.Styles
+	store         mail.Store
+	screen        screen
+	overlay       overlay
+	width         int
+	height        int
+	split         mail.Split
+	filter        string
+	list          []mail.Thread
+	cursor        int
+	thread        mail.Thread
+	vp            viewport.Model
+	compose       textarea.Model
+	status        string
+	err           string
+	gChord        bool
+	authing       bool
+	selected      map[string]bool
+	cmdQuery      string
+	cmdIdx        int
+	searchQ       string
+	searching     bool
+	searchApplied string
+	nextToken     string
+	loadingMore   bool
+	savedList     []mail.Thread
+	savedToken    string
+	savedCursor   int
+	prompt        string
+	promptTo      string
+	replyAll      bool
+	forward       bool
+	lastID        string
+	lastAct       mail.Action
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -94,6 +101,8 @@ func (m Model) Init() tea.Cmd {
 
 type listMsg struct {
 	threads []mail.Thread
+	next    string
+	more    bool
 	err     error
 }
 
@@ -110,13 +119,28 @@ type authMsg struct {
 type statusMsg string
 
 func (m Model) loadList() tea.Msg {
+	return m.fetchPage(false)
+}
+
+func (m Model) loadMore() tea.Msg {
+	return m.fetchPage(true)
+}
+
+func (m Model) fetchPage(more bool) tea.Msg {
 	if m.store == nil {
 		return listMsg{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	list, err := m.store.List(ctx, m.split)
-	return listMsg{threads: list, err: err}
+	req := mail.ListReq{Split: m.split}
+	if more {
+		req.PageToken = m.nextToken
+	}
+	if m.searching {
+		req.Query = m.searchApplied
+	}
+	page, err := m.store.List(ctx, req)
+	return listMsg{threads: page.Threads, next: page.NextPageToken, more: more, err: err}
 }
 
 func (m Model) loadThread(id string) tea.Cmd {
@@ -208,7 +232,6 @@ func (m *Model) current() *mail.Thread {
 
 func (m Model) visible() []mail.Thread {
 	out := make([]mail.Thread, 0, len(m.list))
-	q := strings.ToLower(strings.TrimSpace(m.searchQ))
 	for _, t := range m.list {
 		if m.filter == "unread" && !t.Unread {
 			continue
@@ -218,12 +241,6 @@ func (m Model) visible() []mail.Thread {
 		}
 		if m.filter == "important" && t.Split != mail.Important {
 			continue
-		}
-		if q != "" {
-			blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet)
-			if !strings.Contains(blob, q) {
-				continue
-			}
 		}
 		out = append(out, t)
 	}
@@ -259,14 +276,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.compose.SetHeight(max(6, msg.Height/3))
 		return m, nil
 	case listMsg:
+		m.loadingMore = false
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
 		}
-		m.list = msg.threads
-		if m.cursor >= len(m.visible()) {
-			m.cursor = max(0, len(m.visible())-1)
+		if msg.more {
+			m.list = append(m.list, msg.threads...)
+			if m.cursor < len(m.visible())-1 {
+				m.cursor++
+			}
+		} else {
+			m.list = msg.threads
+			if m.cursor >= len(m.visible()) {
+				m.cursor = max(0, len(m.visible())-1)
+			}
 		}
+		m.nextToken = msg.next
 		m.err = ""
 		return m, nil
 	case threadMsg:

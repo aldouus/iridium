@@ -8,27 +8,50 @@ import (
 func TestDemoSplitsAndDone(t *testing.T) {
 	m := Demo()
 	ctx := context.Background()
-	imp, err := m.List(ctx, Important)
-	if err != nil || len(imp) != 3 {
-		t.Fatalf("important %d %v", len(imp), err)
+	imp, err := m.List(ctx, ListReq{Split: Important, MaxResults: 100})
+	if err != nil || len(imp.Threads) != 7 {
+		t.Fatalf("important %d %v", len(imp.Threads), err)
 	}
-	oth, err := m.List(ctx, Other)
-	if err != nil || len(oth) != 2 {
-		t.Fatalf("other %d %v", len(oth), err)
+	oth, err := m.List(ctx, ListReq{Split: Other, MaxResults: 100})
+	if err != nil || len(oth.Threads) != 2 {
+		t.Fatalf("other %d %v", len(oth.Threads), err)
 	}
 	if err := m.Modify(ctx, "1", ActDone); err != nil {
 		t.Fatal(err)
 	}
-	imp, _ = m.List(ctx, Important)
-	if len(imp) != 2 {
-		t.Fatalf("after done %d", len(imp))
+	imp, _ = m.List(ctx, ListReq{Split: Important, MaxResults: 100})
+	if len(imp.Threads) != 6 {
+		t.Fatalf("after done %d", len(imp.Threads))
 	}
 	if err := m.Undo(ctx); err != nil {
 		t.Fatal(err)
 	}
-	imp, _ = m.List(ctx, Important)
-	if len(imp) != 3 {
-		t.Fatalf("after undo %d", len(imp))
+	imp, _ = m.List(ctx, ListReq{Split: Important, MaxResults: 100})
+	if len(imp.Threads) != 7 {
+		t.Fatalf("after undo %d", len(imp.Threads))
+	}
+}
+
+func TestDemoPagesAndSearch(t *testing.T) {
+	m := Demo()
+	ctx := context.Background()
+	p1, err := m.List(ctx, ListReq{Split: Important})
+	if err != nil || len(p1.Threads) != 3 || p1.NextPageToken == "" {
+		t.Fatalf("page1 %d token %q %v", len(p1.Threads), p1.NextPageToken, err)
+	}
+	if p1.Threads[0].Sender != "Ada Lovelace" {
+		t.Fatalf("%+v", p1.Threads[0])
+	}
+	p2, err := m.List(ctx, ListReq{Split: Important, PageToken: p1.NextPageToken})
+	if err != nil || len(p2.Threads) != 3 {
+		t.Fatalf("page2 %d %v", len(p2.Threads), err)
+	}
+	hit, err := m.List(ctx, ListReq{Split: Important, Query: "zephyr"})
+	if err != nil || len(hit.Threads) != 1 {
+		t.Fatalf("search %d %v", len(hit.Threads), err)
+	}
+	if hit.Threads[0].Sender != "Hidden Zephyr" {
+		t.Fatalf("%+v", hit.Threads[0])
 	}
 }
 

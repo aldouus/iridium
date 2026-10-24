@@ -3,24 +3,30 @@ package mail
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 )
 
 type Memory struct {
-	mu      sync.Mutex
-	threads []Thread
-	history [][]Thread
-	Last    SendReq
+	mu       sync.Mutex
+	threads  []Thread
+	history  [][]Thread
+	Last     SendReq
+	pageSize int
 }
 
 func Demo() *Memory {
-	return &Memory{threads: []Thread{
+	return &Memory{pageSize: 3, threads: []Thread{
 		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
 		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
 		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
 		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other},
+		{ID: "6", Sender: "Charles Babbage", To: "you@local", Subject: "Difference engine", Snippet: "The next page of figures is ready.", Body: "Charles Babbage\nDifference engine\n\nThe next page of figures is ready.", Split: Important},
+		{ID: "7", Sender: "Edsger Dijkstra", To: "you@local", Subject: "Shortest path", Snippet: "A mailbox is a graph. Walk it.", Body: "Edsger Dijkstra\nShortest path\n\nA mailbox is a graph. Walk it.", Split: Important},
+		{ID: "8", Sender: "Donald Knuth", To: "you@local", Subject: "The art of paging", Snippet: "Volume two starts after the fold.", Body: "Donald Knuth\nThe art of paging\n\nVolume two starts after the fold.", Split: Important},
+		{ID: "9", Sender: "Hidden Zephyr", To: "you@local", Subject: "Needle in the mailbox", Snippet: "This zephyr note is not on the first page.", Body: "Hidden Zephyr\nNeedle in the mailbox\n\nThis zephyr note is not on the first page.", Unread: true, Split: Important},
 	}}
 }
 
@@ -30,17 +36,45 @@ func (m *Memory) snapshot() {
 	m.history = append(m.history, cp)
 }
 
-func (m *Memory) List(_ context.Context, split Split) ([]Thread, error) {
+func (m *Memory) pageLimit(req ListReq) int {
+	if req.MaxResults > 0 {
+		return req.MaxResults
+	}
+	if m.pageSize > 0 {
+		return m.pageSize
+	}
+	return 3
+}
+
+func (m *Memory) List(_ context.Context, req ListReq) (ListPage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
-	out := make([]Thread, 0)
+	matched := make([]Thread, 0)
 	for _, t := range m.threads {
-		if match(t, split, now) {
-			out = append(out, t)
+		if match(t, req.Split, now) && t.matchesQuery(req.Query) {
+			matched = append(matched, t)
 		}
 	}
-	return out, nil
+	off := 0
+	if req.PageToken != "" {
+		off, _ = strconv.Atoi(req.PageToken)
+		if off < 0 {
+			off = 0
+		}
+	}
+	if off > len(matched) {
+		off = len(matched)
+	}
+	end := off + m.pageLimit(req)
+	if end > len(matched) {
+		end = len(matched)
+	}
+	page := ListPage{Threads: append([]Thread(nil), matched[off:end]...)}
+	if end < len(matched) {
+		page.NextPageToken = strconv.Itoa(end)
+	}
+	return page, nil
 }
 
 func match(t Thread, split Split, now time.Time) bool {

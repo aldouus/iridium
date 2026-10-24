@@ -61,12 +61,11 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 	case overlaySearch:
 		if k == keys.Back {
 			m.overlay = overlayNone
-			m.searchQ = ""
-			return m, nil
+			return m.exitSearch()
 		}
 		if k == keys.Open {
 			m.overlay = overlayNone
-			return m, nil
+			return m.submitSearch()
 		}
 		if k == "backspace" {
 			if m.searchQ != "" {
@@ -130,7 +129,49 @@ func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.cursor = 0
 	m.screen = screenList
 	m.overlay = overlayNone
+	m.searching = false
+	m.searchApplied = ""
+	m.nextToken = ""
+	m.loadingMore = false
 	return m, m.loadList
+}
+
+func (m Model) submitSearch() (tea.Model, tea.Cmd) {
+	q := strings.TrimSpace(m.searchQ)
+	if q == "" {
+		return m.exitSearch()
+	}
+	if !m.searching {
+		m.savedList = append([]mail.Thread(nil), m.list...)
+		m.savedToken = m.nextToken
+		m.savedCursor = m.cursor
+	}
+	m.searching = true
+	m.searchApplied = q
+	m.cursor = 0
+	m.loadingMore = false
+	return m, m.loadList
+}
+
+func (m Model) exitSearch() (tea.Model, tea.Cmd) {
+	if !m.searching {
+		return m, nil
+	}
+	m.searching = false
+	m.searchApplied = ""
+	m.list = m.savedList
+	m.nextToken = m.savedToken
+	m.cursor = m.savedCursor
+	m.loadingMore = false
+	return m, nil
+}
+
+func (m Model) pageMore() (Model, tea.Cmd) {
+	if m.nextToken == "" || m.loadingMore || m.store == nil {
+		return m, nil
+	}
+	m.loadingMore = true
+	return m, m.loadMore
 }
 
 func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
@@ -138,6 +179,8 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Next, "down":
 		if m.cursor < len(m.visible())-1 {
 			m.cursor++
+		} else {
+			return m.pageMore()
 		}
 	case keys.Prev, "up":
 		if m.cursor > 0 {
@@ -218,8 +261,10 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		m.status = "no reply"
 	case keys.Back:
 		m.selected = map[string]bool{}
-		m.searchQ = ""
 		m.filter = ""
+		if m.searching {
+			return m.exitSearch()
+		}
 	}
 	return m, nil
 }

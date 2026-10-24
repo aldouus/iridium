@@ -205,11 +205,11 @@ func TestGoOtherChord(t *testing.T) {
 
 func mustList(t *testing.T) []mail.Thread {
 	t.Helper()
-	list, err := mail.Demo().List(nil, mail.Important)
-	if err != nil || list == nil {
+	page, err := mail.Demo().List(nil, mail.ListReq{Split: mail.Important})
+	if err != nil || page.Threads == nil {
 		t.Fatal(err)
 	}
-	return list
+	return page.Threads
 }
 
 func TestComposeSendsReplyAll(t *testing.T) {

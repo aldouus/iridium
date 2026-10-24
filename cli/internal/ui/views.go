@@ -83,6 +83,8 @@ func (m Model) viewList() string {
 		b.WriteString(m.styles.Muted.Render(m.err))
 	} else if m.status != "" {
 		b.WriteString(m.styles.Help.Render(m.status))
+	} else if m.searching && m.searchApplied != "" {
+		b.WriteString(m.styles.Help.Render("/" + m.searchApplied))
 	} else if m.filter != "" {
 		b.WriteString(m.styles.Help.Render("filter " + m.filter))
 	}

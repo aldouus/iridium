@@ -4,10 +4,10 @@
 
 - Tabs `Important` and `Other` (active tab uses the accent underline)
 - One row per thread: sender, subject, first-line snippet (`rowLine`)
-- Demo Important: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News
+- Demo Important first page: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News. `j` past Alan Kay loads Charles Babbage (page 2). Hidden Zephyr is only on a later page.
 - `j`/`k` (and arrows) move the cursor; `Tab` / `Shift+Tab` switch Important ↔ Other
 - `e` marks done and drops the row from Important; `z` undoes in demo
-- `/` search overlay (`/` + query at the bottom); empty list shows `no messages`
+- `/` search overlay — see [search.md](search.md); empty list shows `no messages`
 - `x` toggles selection internally (no glyph is drawn on the row)
 
 ## How to get to it (user POV)
@@ -33,6 +33,7 @@ Stable strings: `Important`, `Other`, `Ada Lovelace`, `Notes from Tuesday`, `no 
 ## Gotchas
 
 - List load is async (`loadList`). After Enter, wait until `Ada` is visible before asserting.
+- `j` on the last loaded row fetches the next page. Wait for `Charles Babbage` (or the next sender) before asserting.
 - `g` starts a go-chord; the next key (`i` `o` `s` …) changes split. A stray `g` makes the following key disappear into the chord.
 - Status words (`done`, `undo`) replace the footer and are easy to miss in a snap.
 - Selection (`x`) has no on-screen mark; do not use it as a visual assert.
