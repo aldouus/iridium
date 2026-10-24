@@ -2,9 +2,10 @@ package ui
 
 import (
 	"strings"
-	"unicode/utf8"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"iridium/internal/mail"
 	"iridium/internal/theme"
@@ -44,10 +45,11 @@ func (r listRow) render(th theme.Styles, t mail.Thread) string {
 
 func (r listRow) fit(t mail.Thread, w int) string {
 	marks := r.marks(t)
-	if utf8.RuneCountInString(marks) > w {
-		return pad("", w)
+	mw := ansi.StringWidth(marks)
+	if mw > w {
+		return ansi.Truncate(marks, w, "")
 	}
-	return marks + r.columns(t, w-utf8.RuneCountInString(marks))
+	return marks + r.columns(t, w-mw)
 }
 
 func (r listRow) marks(t mail.Thread) string {
@@ -75,7 +77,7 @@ func (r listRow) columns(t mail.Thread, rest int) string {
 	if rest < 3+gaps {
 		return pad(displaySender(t.Sender), rest)
 	}
-	senderW, subjW, snipW := splitCols(rest - gaps)
+	senderW, subjW, snipW := r.splitCols(rest - gaps)
 	return pad(displaySender(t.Sender), senderW) +
 		strings.Repeat(" ", colGap) +
 		pad(t.Subject, subjW) +
@@ -83,7 +85,7 @@ func (r listRow) columns(t mail.Thread, rest int) string {
 		pad(t.Snippet, snipW)
 }
 
-func splitCols(avail int) (sender, subject, snippet int) {
+func (listRow) splitCols(avail int) (sender, subject, snippet int) {
 	if avail <= 0 {
 		return 0, 0, 0
 	}
@@ -106,7 +108,7 @@ func splitCols(avail int) (sender, subject, snippet int) {
 	return sender, subject, snippet
 }
 
-func threadMarks(t mail.Thread) string {
+func (listRow) threadPrefix(t mail.Thread) string {
 	var b strings.Builder
 	if t.Unread {
 		b.WriteByte('N')
@@ -121,27 +123,79 @@ func threadMarks(t mail.Thread) string {
 	return b.String()
 }
 
+func (r listRow) threadSubject(t mail.Thread) string {
+	w := r.width
+	if w < 1 {
+		w = 1
+	}
+	return pad(r.threadPrefix(t)+t.Subject, w)
+}
+
+func (r listRow) threadSender(t mail.Thread) string {
+	w := r.width
+	if w < 1 {
+		w = 1
+	}
+	return pad(t.Sender, w)
+}
+
 func displaySender(from string) string {
-	from = strings.TrimSpace(from)
+	from = cleanCells(from)
 	if i := strings.Index(from, "<"); i > 0 {
 		return strings.Trim(from[:i], `"' `)
 	}
 	return from
 }
 
+// cleanCells flattens whitespace and drops CSI / C0/C1 so a subject cannot
+// inject color or break --plain resets. Local to row/header rendering.
+func cleanCells(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	var b strings.Builder
+	skip := 0 // 1 = ESC, 2 = CSI
+	for _, r := range s {
+		switch skip {
+		case 1:
+			if r == '[' {
+				skip = 2
+				continue
+			}
+			skip = 0
+			continue
+		case 2:
+			if r >= 0x40 && r <= 0x7E {
+				skip = 0
+			}
+			continue
+		}
+		if r == 0x1b {
+			skip = 1
+			continue
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			continue
+		}
+		if !unicode.IsPrint(r) && !unicode.IsSpace(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 func pad(s string, w int) string {
 	if w <= 0 {
 		return ""
 	}
-	s = mail.Truncate(s, w)
-	n := utf8.RuneCountInString(s)
-	if n > w {
-		return string([]rune(s)[:w])
+	s = cleanCells(s)
+	if ansi.StringWidth(s) > w {
+		s = ansi.Truncate(s, w, "…")
 	}
-	if n == w {
-		return s
+	n := ansi.StringWidth(s)
+	if n < w {
+		return s + strings.Repeat(" ", w-n)
 	}
-	return s + strings.Repeat(" ", w-n)
+	return s
 }
 
 func max(a, b int) int {

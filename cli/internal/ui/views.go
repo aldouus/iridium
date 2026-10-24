@@ -21,17 +21,33 @@ func (m Model) View() string {
 	default:
 		body = m.viewList()
 	}
+	var out string
 	switch m.overlay {
 	case overlayHelp:
-		return overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height, m.theme.Accessible())
+		out = overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height, m.theme.Accessible())
 	case overlayCommand:
-		return overlayBox(m.viewCommand(), body, m.width, m.height, m.theme.Accessible())
+		out = overlayBox(m.viewCommand(), body, m.width, m.height, m.theme.Accessible())
 	case overlaySearch:
-		return body + "\n" + m.styles.Accent.Render("/"+m.searchQ)
+		out = body + "\n" + m.styles.Accent.Render("/"+m.searchQ)
 	case overlayPrompt:
-		return body + "\n" + m.styles.Accent.Render(m.promptTo+": "+m.prompt)
+		out = body + "\n" + m.styles.Accent.Render(m.promptTo+": "+m.prompt)
+	default:
+		out = body
 	}
-	return body
+	return m.paintPage(out)
+}
+
+func (m Model) paintPage(s string) string {
+	if m.theme.Name != "high-contrast" {
+		return s
+	}
+	w, h := max(1, m.width), max(1, m.height)
+	return lipgloss.NewStyle().
+		Background(m.theme.PageBg).
+		Width(w).
+		Height(h).
+		MaxHeight(h).
+		Render(s)
 }
 
 func (m Model) viewSignIn() string {
@@ -49,18 +65,10 @@ func (m Model) viewSignIn() string {
 }
 
 func (m Model) viewList() string {
-	imp := m.styles.Tab
-	oth := m.styles.Tab
-	if m.split == mail.Important {
-		imp = m.styles.TabActive
-	} else if m.split == mail.Other {
-		oth = m.styles.TabActive
-	}
-	tabs := imp.Render("Important") + oth.Render("Other")
-	if m.split != mail.Important && m.split != mail.Other {
-		tabs += m.styles.TabActive.Render(string(m.split))
-	}
-	header := lipgloss.NewStyle().Width(max(1, m.width)).Render(tabs)
+	imp, oth, extra := m.tabStrip()
+	tabs := imp + oth + extra
+	w := max(1, m.width)
+	header := lipgloss.NewStyle().MaxHeight(1).MaxWidth(w).Width(w).Render(tabs)
 	bodyH := max(1, m.height-2)
 	vis := m.visible()
 	off := m.cursor - bodyH + 1
@@ -90,7 +98,10 @@ func (m Model) viewList() string {
 }
 
 func (m Model) viewThread() string {
-	head := m.styles.Title.Render(threadMarks(m.thread)+m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
+	row := listRow{width: max(1, m.width)}
+	w := max(1, m.width)
+	head := m.styles.Title.MaxHeight(1).MaxWidth(w).Width(w).Render(row.threadSubject(m.thread)) +
+		"\n" + m.styles.Muted.MaxHeight(1).MaxWidth(w).Width(w).Render(row.threadSender(m.thread))
 	m.vp.Height = max(3, m.height-3)
 	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
 	if m.status != "" {
@@ -114,6 +125,28 @@ func (m Model) viewCompose() string {
 		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)
 	}
 	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
+}
+
+func (m Model) tabStrip() (imp, oth, extra string) {
+	idle, active := m.styles.Tab, m.styles.TabActive
+	sample := idle.Render("Important") + idle.Render("Other")
+	if m.split != mail.Important && m.split != mail.Other {
+		sample += active.Render(string(m.split))
+	}
+	if lipgloss.Width(sample) > max(1, m.width) {
+		idle = idle.UnsetPadding().UnsetBorderStyle().UnsetBorderBottom()
+		active = active.UnsetPadding().UnsetBorderStyle().UnsetBorderBottom()
+	}
+	imp, oth = idle.Render("Important"), idle.Render("Other")
+	if m.split == mail.Important {
+		imp = active.Render("Important")
+	} else if m.split == mail.Other {
+		oth = active.Render("Other")
+	}
+	if m.split != mail.Important && m.split != mail.Other {
+		extra = active.Render(string(m.split))
+	}
+	return imp, oth, extra
 }
 
 func overlayBox(inner, under string, width, height int, plain bool) string {

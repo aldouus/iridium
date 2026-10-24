@@ -34,8 +34,11 @@ func TestRowFitsOneLine(t *testing.T) {
 		{Sender: "Ada Lovelace", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Unread: true},
 		{Sender: "Grace Hopper", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Unread: true, Starred: true},
 		{Sender: "Alan Kay", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting."},
+		{Sender: "山田太郎", Subject: "こんにちは", Snippet: "日本語の本文です"},
+		{Sender: "Ada 👩‍💻", Subject: "family 👨‍👩‍👧", Snippet: "emoji cluster"},
+		{Sender: "Ada", Subject: "\x1b[31mNotes\x1b[0m", Snippet: "plain"},
 	}
-	for _, width := range []int{60, 80, 100, 160} {
+	for _, width := range []int{20, 40, 60, 80, 100, 160} {
 		for i, th := range threads {
 			line := rowLine(st, th, width, i == 0, i == 0)
 			if strings.Contains(line, "\n") {
@@ -59,6 +62,17 @@ func TestRowMarks(t *testing.T) {
 	empty := stripANSI(rowLine(st, mail.Thread{Sender: "Alan Kay", Subject: "S", Snippet: "x"}, 80, false, false))
 	if strings.TrimSpace(empty[:markCols]) != "" {
 		t.Fatalf("empty marks: %q", empty)
+	}
+	narrow := stripANSI(rowLine(st, marked, 1, true, true))
+	if !strings.HasPrefix(narrow, ">") {
+		t.Fatalf("width 1 should keep cursor mark: %q", narrow)
+	}
+	if strings.Contains(narrow, "\n") || lipgloss.Width(rowLine(st, marked, 1, true, true)) != 1 {
+		t.Fatalf("width 1 wrapped: %q", narrow)
+	}
+	injected := stripANSI(rowLine(st, mail.Thread{Sender: "Ada", Subject: "\x1b[31mNotes\x1b[0m", Snippet: "x"}, 80, false, false))
+	if strings.Contains(injected, "\x1b") || !strings.Contains(injected, "Notes") {
+		t.Fatalf("csi: %q", injected)
 	}
 }
 

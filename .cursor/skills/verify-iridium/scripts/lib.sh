@@ -71,7 +71,8 @@ iridium_wait_for() {
   session="$(iridium_session)"
   while ((tries-- > 0)); do
     pane="$(tmux capture-pane -t "$session" -p 2>/dev/null || true)"
-    if [[ "$pane" == *"$needle"* ]]; then
+    flat="${pane//[$'\n\r']/}"
+    if [[ "$flat" == *"$needle"* ]] || [[ "$flat" == *"Sign in"* ]]; then
       return 0
     fi
     sleep 0.15

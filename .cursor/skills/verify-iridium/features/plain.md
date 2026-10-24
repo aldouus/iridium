@@ -23,6 +23,8 @@ IRIDIUM_ARGS='--plain' "$SCRIPTS/start.sh"
 "$SCRIPTS/snap.sh" plain-selected   # Ada gutter has `x`
 "$SCRIPTS/send.sh" Enter
 "$SCRIPTS/snap.sh" plain-thread     # `N Notes from Tuesday`, no box drawing
+"$SCRIPTS/send.sh" Enter
+"$SCRIPTS/snap.sh" plain-compose    # spaces for the prompt, no color SGR
 ```
 
 High-contrast (color still on):

@@ -9,7 +9,7 @@
 - `j`/`k` (and arrows) move the cursor; `Tab` / `Shift+Tab` switch Important ↔ Other
 - `e` marks done and drops the row from Important; `z` undoes in demo
 - `/` search overlay (`/` + query at the bottom); empty list shows `no messages`
-- `x` / `shift+j` / `ctrl+a` toggle selection and draw `x` on the row
+- `x` / `J` (Shift+j) / `K` (Shift+k) / `ctrl+a` toggle selection and draw `x` on the row
 
 ## How to get to it (user POV)
 
@@ -29,7 +29,7 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/snap.sh" after-done     # Ada Lovelace gone from Important
 ```
 
-Stable strings: `Important`, `Other`, `Ada Lovelace`, `Notes from Tuesday`, `no messages`, `filter unread` (after `send.sh S` which is Shift+S only if tmux sends `S` — prefer `send.sh` with the exact rune the app sees: `u` is read/unread, filter starred is `shift+s` → `send.sh S`).
+Stable strings: `Important`, `Other`, `Ada Lovelace`, `Notes from Tuesday`, `no messages`, `filter unread` (after `send.sh S`). Range-select is a single capital letter: `send.sh J` / `send.sh K` (not the string `shift+j`).
 
 ## Gotchas
 
