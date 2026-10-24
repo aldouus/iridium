@@ -159,12 +159,17 @@ func TestSafePOSTHosts(t *testing.T) {
 		d := &unsubDialer{lookup: lookup}
 		u := Unsub{HTTP: "https://" + tc.host + "/leave", Post: "List-Unsubscribe=One-Click"}
 		err := d.vet(ctx, u)
-		if tc.ok && err != nil {
-			t.Fatalf("%s: %v", tc.host, err)
+		if tc.ok {
+			if err != nil {
+				t.Fatalf("%s: %v", tc.host, err)
+			}
+			t.Logf("ALLOWED %s", tc.host)
+			continue
 		}
-		if !tc.ok && err == nil {
+		if err == nil {
 			t.Fatalf("%s: allowed", tc.host)
 		}
+		t.Logf("DENIED  %s (%v)", tc.host, err)
 	}
 }
 
