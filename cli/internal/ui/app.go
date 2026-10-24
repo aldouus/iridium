@@ -364,7 +364,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 	case tea.KeyMsg:
-		// ctrl+c quits from every screen, including help. q is list-only.
 		if keys.Normalize(msg.String()) == keys.Quit {
 			return m, tea.Quit
 		}
@@ -497,7 +496,7 @@ func helpLines() []string {
 
 func (m Model) helpPageSize() int {
 	boxH := max(6, m.height-4)
-	inner := boxH - 4 - 2 // border, padding, title, hint
+	inner := boxH - 4 - 2
 	return max(3, inner)
 }
 

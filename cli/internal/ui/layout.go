@@ -20,8 +20,6 @@ func rowLine(th theme.Styles, t mail.Thread, width int, active bool) string {
 	} else if t.Unread {
 		st = th.Unread
 	}
-	// Padding sits inside lipgloss Width. Size the text to the inner width so
-	// a row stays one terminal line; a wrapped row breaks mouse hit testing.
 	inner := width - st.GetHorizontalPadding()
 	senderW, subjW, snipW := rowColumns(inner)
 	sender := pad(mail.Truncate(displaySender(t.Sender), senderW), senderW)
@@ -31,8 +29,6 @@ func rowLine(th theme.Styles, t mail.Thread, width int, active bool) string {
 	return st.Width(width).MaxWidth(width).Render(line)
 }
 
-// rowColumns splits inner into sender, subject, and snippet widths.
-// sender + 2 + subject + 2 + snippet == inner when inner is wide enough.
 func rowColumns(inner int) (senderW, subjW, snipW int) {
 	if inner < 4 {
 		inner = 4
