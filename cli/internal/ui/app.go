@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,8 +62,7 @@ type Model struct {
 	promptTo string
 	replyAll bool
 	forward  bool
-	lastID   string
-	lastAct  mail.Action
+	gen      int
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -93,111 +93,99 @@ func (m Model) Init() tea.Cmd {
 }
 
 type listMsg struct {
+	gen     int
 	threads []mail.Thread
 	err     error
 }
 
 type threadMsg struct {
+	gen    int
 	thread mail.Thread
 	err    error
 }
 
 type authMsg struct {
+	gen   int
 	store mail.Store
 	err   error
 }
 
-type statusMsg string
+type statusMsg struct {
+	gen  int
+	text string
+}
 
 func (m Model) loadList() tea.Msg {
+	gen := m.gen
 	if m.store == nil {
-		return listMsg{}
+		return listMsg{gen: gen}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	list, err := m.store.List(ctx, m.split)
-	return listMsg{threads: list, err: err}
+	return listMsg{gen: gen, threads: list, err: err}
 }
 
 func (m Model) loadThread(id string) tea.Cmd {
+	gen := m.gen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		th, err := m.store.Get(ctx, id)
-		return threadMsg{thread: th, err: err}
+		return threadMsg{gen: gen, thread: th, err: err}
 	}
 }
 
 func (m Model) doAuth() tea.Cmd {
+	gen := m.gen
 	return func() tea.Msg {
 		if m.cfg.Demo || m.cfg.ClientID == "" {
-			return authMsg{store: mail.Demo()}
+			return authMsg{gen: gen, store: mail.Demo()}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
 		o := mail.OAuth{ClientID: m.cfg.ClientID, ClientSecret: m.cfg.ClientSec}
 		tok, err := o.Login(ctx)
 		if err != nil {
-			return authMsg{err: err}
+			return authMsg{gen: gen, err: err}
 		}
 		g := mail.NewGmail(tok.AccessToken)
 		g.Attach(o, tok)
-		return authMsg{store: g}
+		return authMsg{gen: gen, store: g}
 	}
 }
 
 func (m Model) modify(act mail.Action) tea.Cmd {
-	ids := m.targetIDs()
+	if m.store == nil {
+		return nil
+	}
+	ids := append([]string(nil), m.targetIDs()...)
 	if len(ids) == 0 {
 		return nil
 	}
+	gen := m.gen
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		for _, id := range ids {
-			if err := m.store.Modify(ctx, id, act); err != nil {
-				return statusMsg(err.Error())
-			}
+		if err := m.store.ModifyAll(ctx, ids, act); err != nil {
+			return statusMsg{gen: gen, text: err.Error()}
 		}
-		return statusMsg(string(act))
+		return statusMsg{gen: gen, text: string(act)}
 	}
 }
 
 func (m Model) undoCmd() tea.Cmd {
+	gen := m.gen
 	return func() tea.Msg {
+		if m.store == nil {
+			return statusMsg{gen: gen, text: mail.ErrNothingToUndo.Error()}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		if err := m.store.Undo(ctx); err == nil {
-			return statusMsg("undo")
+		if err := m.store.Undo(ctx); err != nil {
+			return statusMsg{gen: gen, text: err.Error()}
 		}
-		if m.lastID == "" {
-			return statusMsg("nothing to undo")
-		}
-		inv := inverse(m.lastAct)
-		if inv == "" {
-			return statusMsg("nothing to undo")
-		}
-		if err := m.store.Modify(ctx, m.lastID, inv); err != nil {
-			return statusMsg(err.Error())
-		}
-		return statusMsg("undo")
-	}
-}
-
-func inverse(act mail.Action) mail.Action {
-	switch act {
-	case mail.ActDone:
-		return mail.ActUndone
-	case mail.ActUndone:
-		return mail.ActDone
-	case mail.ActRead:
-		return mail.ActUnread
-	case mail.ActUnread:
-		return mail.ActRead
-	case mail.ActStar:
-		return mail.ActStar
-	default:
-		return ""
+		return statusMsg{gen: gen, text: "undo"}
 	}
 }
 
@@ -241,6 +229,7 @@ func (m Model) targetIDs() []string {
 		}
 	}
 	if len(ids) > 0 {
+		sort.Strings(ids)
 		return ids
 	}
 	if m.screen == screenThread && m.thread.ID != "" {
@@ -262,6 +251,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.compose.SetHeight(max(6, msg.Height/3))
 		return m, nil
 	case listMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
@@ -273,6 +265,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = ""
 		return m, nil
 	case threadMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
@@ -283,6 +278,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screen = screenThread
 		return m, nil
 	case authMsg:
+		if msg.gen != m.gen {
+			return m, nil
+		}
 		m.authing = false
 		if msg.err != nil {
 			m.err = msg.err.Error()
@@ -292,7 +290,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screen = screenList
 		return m, m.loadList
 	case statusMsg:
-		m.status = string(msg)
+		if msg.gen != m.gen {
+			return m, nil
+		}
+		m.status = msg.text
 		if m.screen != screenCompose {
 			return m, m.loadList
 		}

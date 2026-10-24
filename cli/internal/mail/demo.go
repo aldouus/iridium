@@ -84,14 +84,30 @@ func (m *Memory) Get(_ context.Context, id string) (Thread, error) {
 	return Thread{}, fmt.Errorf("not found")
 }
 
-func (m *Memory) Modify(_ context.Context, id string, act Action) error {
+func (m *Memory) Modify(ctx context.Context, id string, act Action) error {
+	return m.ModifyAll(ctx, []string{id}, act)
+}
+
+func (m *Memory) ModifyAll(_ context.Context, ids []string, act Action) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
+	m.snapshot()
+	for _, id := range ids {
+		if err := m.apply(id, act); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *Memory) apply(id string, act Action) error {
 	for i, t := range m.threads {
 		if t.ID != id {
 			continue
 		}
-		m.snapshot()
 		switch act {
 		case ActDone:
 			m.threads[i].Done = true
@@ -147,7 +163,7 @@ func (m *Memory) Undo(_ context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.history) == 0 {
-		return fmt.Errorf("nothing to undo")
+		return ErrNothingToUndo
 	}
 	m.threads = m.history[len(m.history)-1]
 	m.history = m.history[:len(m.history)-1]

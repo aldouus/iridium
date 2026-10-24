@@ -41,10 +41,10 @@ func (m Model) viewSignIn() string {
 		label = "Opening browser…"
 	}
 	btn := m.styles.Button.Render(label)
-	if m.err != "" {
-		btn = m.styles.Muted.Render(m.err)
-	}
 	block := sentence + "\n\n" + btn
+	if m.err != "" {
+		block += "\n\n" + m.styles.Muted.Render(m.err)
+	}
 	return center(block, m.width, m.height)
 }
 

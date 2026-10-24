@@ -25,8 +25,10 @@ var Scopes = []string{
 	"https://www.googleapis.com/auth/calendar",
 }
 
-// ErrNeedSignIn is returned when no usable token exists or refresh fails.
+// ErrNeedSignIn is returned when no usable token exists or refresh is rejected.
 var ErrNeedSignIn = errors.New("session expired — sign in again")
+
+var errClosed = errors.New("signed out")
 
 type Token struct {
 	AccessToken  string    `json:"access_token"`
@@ -39,17 +41,9 @@ func (t Token) expired() bool {
 		return true
 	}
 	if t.Expiry.IsZero() {
-		return false
+		return t.RefreshToken != ""
 	}
 	return !time.Now().Add(10 * time.Second).Before(t.Expiry)
-}
-
-func (t Token) oauth2() *oauth2.Token {
-	return &oauth2.Token{
-		AccessToken:  t.AccessToken,
-		RefreshToken: t.RefreshToken,
-		Expiry:       t.Expiry,
-	}
 }
 
 func (t Token) withOAuth2(tok *oauth2.Token) Token {
@@ -62,6 +56,29 @@ func (t Token) withOAuth2(tok *oauth2.Token) Token {
 		out.RefreshToken = t.RefreshToken
 	}
 	return out
+}
+
+func classifyRefresh(err error) error {
+	if err == nil {
+		return nil
+	}
+	var retr *oauth2.RetrieveError
+	if !errors.As(err, &retr) {
+		return err
+	}
+	code := retr.ErrorCode
+	if code == "" {
+		var payload struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(retr.Body, &payload) == nil {
+			code = payload.Error
+		}
+	}
+	if code == "invalid_grant" || code == "invalid_client" {
+		return fmt.Errorf("%w: %v", ErrNeedSignIn, err)
+	}
+	return err
 }
 
 type OAuth struct {
@@ -104,7 +121,38 @@ func SaveToken(t Token) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(config.TokenPath(), raw, 0o600)
+	path := config.TokenPath()
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return os.Chmod(path, 0o600)
 }
 
 func ClearToken() error {
@@ -130,6 +178,10 @@ func (o OAuth) Ensure(ctx context.Context) (Token, error) {
 }
 
 func (o OAuth) Refresh(ctx context.Context, t Token) (Token, error) {
+	return o.refresh(ctx, t, nil)
+}
+
+func (o OAuth) refresh(ctx context.Context, t Token, afterHTTP func() error) (Token, error) {
 	if t.RefreshToken == "" {
 		return Token{}, ErrNeedSignIn
 	}
@@ -140,7 +192,15 @@ func (o OAuth) Refresh(ctx context.Context, t Token) (Token, error) {
 	})
 	tok, err := src.Token()
 	if err != nil {
-		return Token{}, fmt.Errorf("%w: %v", ErrNeedSignIn, err)
+		return Token{}, classifyRefresh(err)
+	}
+	if afterHTTP != nil {
+		if err := afterHTTP(); err != nil {
+			return Token{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return Token{}, err
 	}
 	out := t.withOAuth2(tok)
 	if err := SaveToken(out); err != nil {

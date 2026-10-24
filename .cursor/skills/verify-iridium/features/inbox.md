@@ -6,7 +6,7 @@
 - One row per thread: sender, subject, first-line snippet (`rowLine`)
 - Demo Important: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News
 - `j`/`k` (and arrows) move the cursor; `Tab` / `Shift+Tab` switch Important ↔ Other
-- `e` marks done and drops the row from Important; `z` undoes in demo
+- `e` marks done and drops the row from Important; `z` undoes in demo; a second `z` shows `nothing to undo`
 - `/` search overlay (`/` + query at the bottom); empty list shows `no messages`
 - `x` toggles selection internally (no glyph is drawn on the row)
 
@@ -26,6 +26,10 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Tab
 "$SCRIPTS/send.sh" e
 "$SCRIPTS/snap.sh" after-done     # Ada Lovelace gone from Important
+"$SCRIPTS/send.sh" z
+"$SCRIPTS/snap.sh" after-undo     # Ada Lovelace restored
+"$SCRIPTS/send.sh" z
+"$SCRIPTS/snap.sh" nothing-to-undo  # status nothing to undo
 ```
 
 Stable strings: `Important`, `Other`, `Ada Lovelace`, `Notes from Tuesday`, `no messages`, `filter unread` (after `send.sh S` which is Shift+S only if tmux sends `S` — prefer `send.sh` with the exact rune the app sees: `u` is read/unread, filter starred is `shift+s` → `send.sh S`).

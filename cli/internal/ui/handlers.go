@@ -23,7 +23,7 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.overlay = overlayHelp
 		return m, nil
 	}
-	if k == keys.Command && m.screen != screenCompose {
+	if k == keys.Command && m.screen != screenCompose && m.screen != screenSignIn {
 		m.overlay = overlayCommand
 		m.cmdQuery = ""
 		m.cmdIdx = 0
@@ -333,13 +333,17 @@ func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 	} else {
 		m.screen = screenList
 	}
+	gen := m.gen
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := m.store.Send(ctx, req); err != nil {
-			return statusMsg(err.Error())
+		if m.store == nil {
+			return statusMsg{gen: gen, text: "not signed in"}
 		}
-		return statusMsg("sent")
+		if err := m.store.Send(ctx, req); err != nil {
+			return statusMsg{gen: gen, text: err.Error()}
+		}
+		return statusMsg{gen: gen, text: "sent"}
 	}
 }
 
@@ -360,6 +364,10 @@ func (m *Model) openCompose(replyAll, forward bool) {
 }
 
 func (m Model) logout() (tea.Model, tea.Cmd) {
+	m.gen++
+	if c, ok := m.store.(interface{ Close() }); ok {
+		c.Close()
+	}
 	if err := mail.ClearToken(); err != nil {
 		m.overlay = overlayNone
 		m.status = err.Error()
@@ -373,8 +381,6 @@ func (m Model) logout() (tea.Model, tea.Cmd) {
 	m.selected = map[string]bool{}
 	m.status = ""
 	m.err = ""
-	m.lastID = ""
-	m.lastAct = ""
 	m.cursor = 0
 	m.split = mail.Important
 	m.searchQ = ""
@@ -383,10 +389,6 @@ func (m Model) logout() (tea.Model, tea.Cmd) {
 }
 
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
-	if ids := m.targetIDs(); len(ids) > 0 {
-		m.lastID = ids[0]
-		m.lastAct = a
-	}
 	if m.screen == screenThread && a == mail.ActDone {
 		m.screen = screenList
 	}

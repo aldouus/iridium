@@ -232,6 +232,66 @@ func TestLogoutClearsTokenAndSignIn(t *testing.T) {
 	if !strings.Contains(m.View(), "Sign in to read your mail.") {
 		t.Fatalf("%s", m.View())
 	}
+	next, _ = m.Update(listMsg{gen: 0, threads: mustList(t)})
+	m = next.(Model)
+	if m.screen != screenSignIn || strings.Contains(m.View(), "Ada") {
+		t.Fatalf("stale list applied:\n%s", m.View())
+	}
+	next, _ = m.Update(threadMsg{gen: 0, thread: mail.Thread{Subject: "Notes from Tuesday", Body: "hi"}})
+	m = next.(Model)
+	if m.screen == screenThread {
+		t.Fatal("stale thread opened")
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlK})
+	m = next.(Model)
+	if m.overlay == overlayCommand {
+		t.Fatal("palette opened on sign-in")
+	}
+}
+
+func TestUndoTwiceReportsNothingToUndo(t *testing.T) {
+	store := mail.Demo()
+	m := testModel()
+	m.store = store
+	m.screen = screenList
+	next, cmd := m.Update(listMsg{threads: mustList(t)})
+	m = next.(Model)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'e'}})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("done")
+	}
+	next, cmd = m.Update(cmd())
+	m = next.(Model)
+	if cmd != nil {
+		next, _ = m.Update(cmd())
+		m = next.(Model)
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("undo")
+	}
+	next, cmd = m.Update(cmd())
+	m = next.(Model)
+	if cmd != nil {
+		next, _ = m.Update(cmd())
+		m = next.(Model)
+	}
+	if m.status != "undo" {
+		t.Fatalf("first undo status %q", m.status)
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(Model)
+	next, cmd = m.Update(cmd())
+	m = next.(Model)
+	if cmd != nil {
+		next, _ = m.Update(cmd())
+		m = next.(Model)
+	}
+	if m.status != mail.ErrNothingToUndo.Error() {
+		t.Fatalf("second undo status %q", m.status)
+	}
 }
 
 func TestComposeSendsReplyAll(t *testing.T) {

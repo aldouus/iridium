@@ -2,10 +2,13 @@ package mail
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
+
+var ErrNothingToUndo = errors.New("nothing to undo")
 
 type Split string
 
@@ -57,6 +60,7 @@ type Store interface {
 	List(ctx context.Context, split Split) ([]Thread, error)
 	Get(ctx context.Context, id string) (Thread, error)
 	Modify(ctx context.Context, id string, act Action) error
+	ModifyAll(ctx context.Context, ids []string, act Action) error
 	Send(ctx context.Context, req SendReq) error
 	Undo(ctx context.Context) error
 }
