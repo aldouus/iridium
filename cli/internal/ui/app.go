@@ -70,6 +70,8 @@ type Model struct {
 	forward       bool
 	lastID        string
 	lastAct       mail.Action
+	lastThread    mail.Thread
+	listGen       int
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -104,6 +106,7 @@ type listMsg struct {
 	next    string
 	more    bool
 	err     error
+	gen     int
 }
 
 type threadMsg struct {
@@ -140,7 +143,7 @@ func (m Model) fetchPage(more bool) tea.Msg {
 		req.Query = m.searchApplied
 	}
 	page, err := m.store.List(ctx, req)
-	return listMsg{threads: page.Threads, next: page.NextPageToken, more: more, err: err}
+	return listMsg{threads: page.Threads, next: page.NextPageToken, more: more, err: err, gen: m.listGen}
 }
 
 func (m Model) loadThread(id string) tea.Cmd {
@@ -247,6 +250,98 @@ func (m Model) visible() []mail.Thread {
 	return out
 }
 
+func (m *Model) appendPage(threads []mail.Thread) {
+	seen := make(map[string]struct{}, len(m.list))
+	for _, t := range m.list {
+		if t.ID != "" {
+			seen[t.ID] = struct{}{}
+		}
+	}
+	for _, t := range threads {
+		if t.ID == "" {
+			continue
+		}
+		if _, ok := seen[t.ID]; ok {
+			continue
+		}
+		seen[t.ID] = struct{}{}
+		m.list = append(m.list, t)
+	}
+}
+
+func (m *Model) removeFromList(id string) {
+	if id == "" {
+		return
+	}
+	for i, t := range m.list {
+		if t.ID != id {
+			continue
+		}
+		m.list = append(m.list[:i], m.list[i+1:]...)
+		if m.cursor > i {
+			m.cursor--
+		}
+		if m.cursor >= len(m.list) {
+			m.cursor = max(0, len(m.list)-1)
+		}
+		return
+	}
+}
+
+func (m *Model) insertAtCursor(t mail.Thread) {
+	if t.ID == "" {
+		return
+	}
+	i := m.cursor
+	if i < 0 || i > len(m.list) {
+		i = 0
+	}
+	m.list = append(m.list[:i], append([]mail.Thread{t}, m.list[i:]...)...)
+}
+
+func (m *Model) patchLast(act mail.Action) {
+	for i, t := range m.list {
+		if t.ID != m.lastID {
+			continue
+		}
+		switch act {
+		case mail.ActRead:
+			m.list[i].Unread = false
+		case mail.ActUnread:
+			m.list[i].Unread = true
+		case mail.ActStar:
+			m.list[i].Starred = !t.Starred
+		}
+		return
+	}
+}
+
+func (m Model) applyStatus(s string) (tea.Model, tea.Cmd) {
+	switch s {
+	case string(mail.ActDone), string(mail.ActTrash), string(mail.ActSpam), string(mail.ActMute):
+		m.removeFromList(m.lastID)
+		for id, on := range m.selected {
+			if on && id != m.lastID {
+				m.removeFromList(id)
+			}
+		}
+		m.selected = map[string]bool{}
+		return m, nil
+	case "undo":
+		switch m.lastAct {
+		case mail.ActDone, mail.ActTrash, mail.ActSpam, mail.ActMute:
+			m.insertAtCursor(m.lastThread)
+			return m, nil
+		default:
+			m.patchLast(m.lastAct)
+			return m, nil
+		}
+	default:
+		m.patchLast(m.lastAct)
+		return m, nil
+	}
+}
+
 func (m Model) targetIDs() []string {
 	var ids []string
 	for id, on := range m.selected {
@@ -276,14 +371,18 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.compose.SetHeight(max(6, msg.Height/3))
 		return m, nil
 	case listMsg:
+		if msg.gen != m.listGen {
+			return m, nil
+		}
 		m.loadingMore = false
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
 		}
 		if msg.more {
-			m.list = append(m.list, msg.threads...)
-			if m.cursor < len(m.visible())-1 {
+			onLast := len(m.visible()) > 0 && m.cursor == len(m.visible())-1
+			m.appendPage(msg.threads)
+			if onLast && m.cursor < len(m.visible())-1 {
 				m.cursor++
 			}
 		} else {
@@ -316,10 +415,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.loadList
 	case statusMsg:
 		m.status = string(msg)
-		if m.screen != screenCompose {
-			return m, m.loadList
+		m.listGen++
+		if m.screen == screenCompose {
+			return m, nil
 		}
-		return m, nil
+		return m.applyStatus(string(msg))
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}

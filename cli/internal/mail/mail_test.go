@@ -42,16 +42,25 @@ func TestDemoPagesAndSearch(t *testing.T) {
 	if p1.Threads[0].Sender != "Ada Lovelace" {
 		t.Fatalf("%+v", p1.Threads[0])
 	}
+	if p1.NextPageToken != p1.Threads[len(p1.Threads)-1].ID {
+		t.Fatalf("token %q want last id %q", p1.NextPageToken, p1.Threads[len(p1.Threads)-1].ID)
+	}
 	p2, err := m.List(ctx, ListReq{Split: Important, PageToken: p1.NextPageToken})
 	if err != nil || len(p2.Threads) != 3 {
 		t.Fatalf("page2 %d %v", len(p2.Threads), err)
 	}
-	hit, err := m.List(ctx, ListReq{Split: Important, Query: "zephyr"})
-	if err != nil || len(hit.Threads) != 1 {
-		t.Fatalf("search %d %v", len(hit.Threads), err)
+	for _, q := range []string{"zephyr", "needle mailbox", `"in the mailbox"`, "from:zephyr", "subject:needle"} {
+		hit, err := m.List(ctx, ListReq{Split: Important, Query: q})
+		if err != nil || len(hit.Threads) != 1 {
+			t.Fatalf("search %q %d %v", q, len(hit.Threads), err)
+		}
+		if hit.Threads[0].Sender != "Hidden Zephyr" {
+			t.Fatalf("%q %+v", q, hit.Threads[0])
+		}
 	}
-	if hit.Threads[0].Sender != "Hidden Zephyr" {
-		t.Fatalf("%+v", hit.Threads[0])
+	miss, err := m.List(ctx, ListReq{Split: Important, Query: "from:ada needle"})
+	if err != nil || len(miss.Threads) != 0 {
+		t.Fatalf("from:ada needle should miss, got %d %v", len(miss.Threads), err)
 	}
 }
 

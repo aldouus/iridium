@@ -3,7 +3,7 @@ package mail
 import (
 	"context"
 	"fmt"
-	"strconv"
+	"os"
 	"sync"
 	"time"
 )
@@ -14,10 +14,11 @@ type Memory struct {
 	history  [][]Thread
 	Last     SendReq
 	pageSize int
+	pageWait time.Duration
 }
 
 func Demo() *Memory {
-	return &Memory{pageSize: 3, threads: []Thread{
+	m := &Memory{pageSize: 3, threads: []Thread{
 		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
 		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
@@ -28,6 +29,24 @@ func Demo() *Memory {
 		{ID: "8", Sender: "Donald Knuth", To: "you@local", Subject: "The art of paging", Snippet: "Volume two starts after the fold.", Body: "Donald Knuth\nThe art of paging\n\nVolume two starts after the fold.", Split: Important},
 		{ID: "9", Sender: "Hidden Zephyr", To: "you@local", Subject: "Needle in the mailbox", Snippet: "This zephyr note is not on the first page.", Body: "Hidden Zephyr\nNeedle in the mailbox\n\nThis zephyr note is not on the first page.", Unread: true, Split: Important},
 	}}
+	if v := os.Getenv("IRIDIUM_DEMO_PAGE_WAIT"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			m.pageWait = d
+		}
+	}
+	return m
+}
+
+func (m *Memory) afterToken(matched []Thread, token string) int {
+	if token == "" {
+		return 0
+	}
+	for i, t := range matched {
+		if t.ID == token {
+			return i + 1
+		}
+	}
+	return 0
 }
 
 func (m *Memory) snapshot() {
@@ -56,13 +75,10 @@ func (m *Memory) List(_ context.Context, req ListReq) (ListPage, error) {
 			matched = append(matched, t)
 		}
 	}
-	off := 0
-	if req.PageToken != "" {
-		off, _ = strconv.Atoi(req.PageToken)
-		if off < 0 {
-			off = 0
-		}
+	if req.PageToken != "" && m.pageWait > 0 {
+		time.Sleep(m.pageWait)
 	}
+	off := m.afterToken(matched, req.PageToken)
 	if off > len(matched) {
 		off = len(matched)
 	}
@@ -71,8 +87,8 @@ func (m *Memory) List(_ context.Context, req ListReq) (ListPage, error) {
 		end = len(matched)
 	}
 	page := ListPage{Threads: append([]Thread(nil), matched[off:end]...)}
-	if end < len(matched) {
-		page.NextPageToken = strconv.Itoa(end)
+	if end < len(matched) && end > off {
+		page.NextPageToken = matched[end-1].ID
 	}
 	return page, nil
 }

@@ -21,6 +21,7 @@ type Gmail struct {
 	Token   string
 	HTTP    *http.Client
 	BaseURL string
+	Sleep   func(time.Duration)
 	splitQ  map[Split]string
 }
 
@@ -90,25 +91,89 @@ func (g *Gmail) List(ctx context.Context, req ListReq) (ListPage, error) {
 	return ListPage{Threads: threads, NextPageToken: list.NextPageToken}, nil
 }
 
+const batchSize = 50
+
+type batchReply struct {
+	status int
+	body   []byte
+}
+
+func (r batchReply) ok() bool {
+	return r.status >= 200 && r.status < 300
+}
+
+func (r batchReply) retryable() bool {
+	return r.status == http.StatusTooManyRequests
+}
+
+func (r batchReply) hardFail() bool {
+	return r.status == http.StatusTooManyRequests || r.status >= 500
+}
+
+func (g *Gmail) waitBackoff(attempt int) {
+	d := time.Duration(100*(1<<attempt)) * time.Millisecond
+	if g.Sleep != nil {
+		g.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
 func (g *Gmail) threadsMeta(ctx context.Context, ids []string, split Split, snips map[string]string) ([]Thread, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	bodies, err := g.batchGET(ctx, g.metaPaths(ids))
+	paths := g.metaPaths(ids)
+	replies, err := g.batchGET(ctx, paths)
 	if err != nil {
 		return nil, err
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var retryIdx []int
+		var retryPaths []string
+		for i, r := range replies {
+			if r.retryable() {
+				retryIdx = append(retryIdx, i)
+				retryPaths = append(retryPaths, paths[i])
+			}
+		}
+		if len(retryIdx) == 0 {
+			break
+		}
+		g.waitBackoff(attempt)
+		next, err := g.batchGET(ctx, retryPaths)
+		if err != nil {
+			return nil, err
+		}
+		for j, idx := range retryIdx {
+			if j < len(next) {
+				replies[idx] = next[j]
+			}
+		}
+	}
+	for _, r := range replies {
+		if r.hardFail() {
+			return nil, fmt.Errorf("gmail batch: %d", r.status)
+		}
 	}
 	out := make([]Thread, 0, len(ids))
 	for i, id := range ids {
 		th := Thread{ID: id, Snippet: snips[id], Split: split}
-		if i < len(bodies) && len(bodies[i]) > 0 {
+		if i < len(replies) && replies[i].ok() && len(replies[i].body) > 0 {
 			var p gmailThread
-			if json.Unmarshal(bodies[i], &p) == nil {
-				th = p.asThread(split, false)
-				if th.Snippet == "" {
-					th.Snippet = snips[id]
+			if json.Unmarshal(replies[i].body, &p) == nil {
+				parsed := p.asThread(split, false)
+				if parsed.ID == "" {
+					parsed.ID = id
 				}
+				if parsed.Snippet == "" {
+					parsed.Snippet = snips[id]
+				}
+				th = parsed
 			}
+		}
+		if th.ID == "" {
+			th.ID = id
 		}
 		out = append(out, th)
 	}
@@ -127,7 +192,20 @@ func (g *Gmail) metaPaths(ids []string) []string {
 	return paths
 }
 
-func (g *Gmail) batchGET(ctx context.Context, paths []string) ([][]byte, error) {
+func (g *Gmail) batchGET(ctx context.Context, paths []string) ([]batchReply, error) {
+	out := make([]batchReply, len(paths))
+	for i := 0; i < len(paths); i += batchSize {
+		end := min(i+batchSize, len(paths))
+		chunk, err := g.batchChunk(ctx, paths[i:end])
+		if err != nil {
+			return nil, err
+		}
+		copy(out[i:end], chunk)
+	}
+	return out, nil
+}
+
+func (g *Gmail) batchChunk(ctx context.Context, paths []string) ([]batchReply, error) {
 	var buf bytes.Buffer
 	w := multipart.NewWriter(&buf)
 	for i, path := range paths {
@@ -162,7 +240,7 @@ func (g *Gmail) batchGET(ctx context.Context, paths []string) ([][]byte, error) 
 		return nil, err
 	}
 	mr := multipart.NewReader(res.Body, params["boundary"])
-	byID := map[int][]byte{}
+	byID := map[int]batchReply{}
 	for {
 		p, err := mr.NextPart()
 		if err == io.EOF {
@@ -172,9 +250,14 @@ func (g *Gmail) batchGET(ctx context.Context, paths []string) ([][]byte, error) 
 			return nil, err
 		}
 		raw, _ := io.ReadAll(io.LimitReader(p, 2<<20))
-		byID[contentID(p.Header.Get("Content-ID")).index()] = rawHTTP(raw).jsonBody()
+		idx, ok := contentID(p.Header.Get("Content-ID")).index()
+		if !ok {
+			continue
+		}
+		part := rawHTTP(raw)
+		byID[idx] = batchReply{status: part.status(), body: part.jsonBody()}
 	}
-	out := make([][]byte, len(paths))
+	out := make([]batchReply, len(paths))
 	for i := range paths {
 		out[i] = byID[i]
 	}
@@ -183,20 +266,31 @@ func (g *Gmail) batchGET(ctx context.Context, paths []string) ([][]byte, error) 
 
 type contentID string
 
-func (id contentID) index() int {
+func (id contentID) index() (int, bool) {
 	s := strings.Trim(string(id), "<> \t\"")
-	if n, err := strconv.Atoi(s); err == nil {
-		return n
+	s = strings.TrimPrefix(s, "response-")
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
 	}
-	i := len(s)
-	for i > 0 && s[i-1] >= '0' && s[i-1] <= '9' {
-		i--
-	}
-	n, _ := strconv.Atoi(s[i:])
-	return n
+	return n, true
 }
 
 type rawHTTP []byte
+
+func (p rawHTTP) status() int {
+	line, _, _ := strings.Cut(string(p), "\n")
+	line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		return 0
+	}
+	n, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0
+	}
+	return n
+}
 
 func (p rawHTTP) jsonBody() []byte {
 	s := string(p)

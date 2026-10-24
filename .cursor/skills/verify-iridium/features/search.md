@@ -4,8 +4,9 @@
 
 - `/` opens a search overlay; the last query stays in the box after Escape
 - `Enter` queries the store (`q=` on Gmail; local match in `--demo`), not just loaded rows
+- Space is a real query character; tokens are whitespace-split, `"quoted phrases"` stay together, `from:` / `subject:` match that field
 - Search results are paged; `j` past the last row loads the next page of hits
-- Escape closes search and restores the previous list (and its page token)
+- Escape closes search and restores the previous list (and its page token); a late page for the old query is dropped
 
 ## How to get to it (user POV)
 

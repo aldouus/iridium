@@ -75,7 +75,7 @@ func (r ListReq) combinedQuery(splitQ string) string {
 	case splitQ == "":
 		return extra
 	default:
-		return splitQ + " " + extra
+		return "(" + splitQ + ") (" + extra + ")"
 	}
 }
 
@@ -92,13 +92,94 @@ type Store interface {
 	Undo(ctx context.Context) error
 }
 
+type queryToken struct {
+	field string
+	text  string
+}
+
+type queryTokens []queryToken
+
+func parseQuery(q string) queryTokens {
+	r := []rune(strings.TrimSpace(q))
+	var out queryTokens
+	i := 0
+	for i < len(r) {
+		for i < len(r) && (r[i] == ' ' || r[i] == '\t' || r[i] == '\n') {
+			i++
+		}
+		if i >= len(r) {
+			break
+		}
+		field, n := queryFieldAt(r[i:])
+		i += n
+		if i >= len(r) {
+			break
+		}
+		var text string
+		if r[i] == '"' {
+			i++
+			start := i
+			for i < len(r) && r[i] != '"' {
+				i++
+			}
+			text = string(r[start:i])
+			if i < len(r) {
+				i++
+			}
+		} else {
+			start := i
+			for i < len(r) && r[i] != ' ' && r[i] != '\t' && r[i] != '\n' {
+				i++
+			}
+			text = string(r[start:i])
+		}
+		text = strings.ToLower(strings.TrimSpace(text))
+		if text == "" {
+			continue
+		}
+		out = append(out, queryToken{field: field, text: text})
+	}
+	return out
+}
+
+func queryFieldAt(r []rune) (string, int) {
+	s := strings.ToLower(string(r))
+	for _, name := range []string{"from", "subject"} {
+		p := name + ":"
+		if strings.HasPrefix(s, p) {
+			return name, len([]rune(p))
+		}
+	}
+	return "", 0
+}
+
+func (tok queryToken) match(t Thread) bool {
+	switch tok.field {
+	case "from":
+		return strings.Contains(strings.ToLower(t.Sender), tok.text)
+	case "subject":
+		return strings.Contains(strings.ToLower(t.Subject), tok.text)
+	default:
+		blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet + " " + t.Body)
+		return strings.Contains(blob, tok.text)
+	}
+}
+
+func (toks queryTokens) match(t Thread) bool {
+	for _, tok := range toks {
+		if !tok.match(t) {
+			return false
+		}
+	}
+	return true
+}
+
 func (t Thread) matchesQuery(q string) bool {
-	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" {
+	toks := parseQuery(q)
+	if len(toks) == 0 {
 		return true
 	}
-	blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet + " " + t.Body)
-	return strings.Contains(blob, q)
+	return toks.match(t)
 }
 
 type Action string

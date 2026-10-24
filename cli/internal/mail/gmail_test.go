@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type gmailFakeItem struct {
@@ -24,12 +25,15 @@ type gmailFakeItem struct {
 }
 
 type gmailAPIFake struct {
-	mu     sync.Mutex
-	items  []gmailFakeItem
-	listN  int
-	getN   int
-	batchN int
-	lastQ  string
+	mu        sync.Mutex
+	items     []gmailFakeItem
+	listN     int
+	getN      int
+	batchN    int
+	lastQ     string
+	notFound  map[string]bool
+	remain429 map[string]int
+	fail500   map[string]bool
 }
 
 func newGmailFake(n int) *gmailAPIFake {
@@ -188,6 +192,27 @@ func (f *gmailAPIFake) serveGet(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(f.threadJSON(it))
 }
 
+type batchReq struct {
+	idx int
+	id  string
+}
+
+func (f *gmailAPIFake) partStatus(id string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail500[id] {
+		return http.StatusInternalServerError
+	}
+	if f.notFound[id] {
+		return http.StatusNotFound
+	}
+	if f.remain429[id] > 0 {
+		f.remain429[id]--
+		return http.StatusTooManyRequests
+	}
+	return http.StatusOK
+}
+
 func (f *gmailAPIFake) serveBatch(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.batchN++
@@ -198,9 +223,8 @@ func (f *gmailAPIFake) serveBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mr := multipart.NewReader(r.Body, params["boundary"])
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	for {
+	var reqs []batchReq
+	for i := 0; ; i++ {
 		p, err := mr.NextPart()
 		if err == io.EOF {
 			break
@@ -219,20 +243,27 @@ func (f *gmailAPIFake) serveBatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		id := u.Path[strings.LastIndex(u.Path, "/")+1:]
-		it, ok := f.find(id)
+		reqs = append(reqs, batchReq{idx: i, id: id})
+	}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for i := len(reqs) - 1; i >= 0; i-- {
+		rp := reqs[i]
+		it, ok := f.find(rp.id)
 		body, _ := json.Marshal(f.threadJSON(it))
 		if !ok {
 			body = []byte(`{}`)
 		}
+		status := f.partStatus(rp.id)
 		h := make(textproto.MIMEHeader)
 		h.Set("Content-Type", "application/http")
-		h.Set("Content-ID", p.Header.Get("Content-ID"))
+		h.Set("Content-ID", fmt.Sprintf("<response-%d>", rp.idx))
 		part, err := mw.CreatePart(h)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		fmt.Fprintf(part, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n%s", body)
+		fmt.Fprintf(part, "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n\r\n%s", status, http.StatusText(status), body)
 	}
 	if err := mw.Close(); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -242,13 +273,28 @@ func (f *gmailAPIFake) serveBatch(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
+func (f *gmailAPIFake) counts() (list, batch, get int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.listN, f.batchN, f.getN
+}
+
+func (f *gmailAPIFake) resetCounts() {
+	f.mu.Lock()
+	f.listN, f.batchN, f.getN = 0, 0, 0
+	f.mu.Unlock()
+}
+
 func TestGmailListPagesWithoutNPlusOne(t *testing.T) {
 	fake := newGmailFake(55)
+	fake.notFound = map[string]bool{"t1": true}
+	fake.remain429 = map[string]int{"t3": 1}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	g := NewGmail("tok")
 	g.HTTP = srv.Client()
 	g.BaseURL = srv.URL
+	g.Sleep = func(time.Duration) {}
 	ctx := context.Background()
 
 	page, err := g.List(ctx, ListReq{Split: Important})
@@ -261,14 +307,18 @@ func TestGmailListPagesWithoutNPlusOne(t *testing.T) {
 	if page.NextPageToken == "" {
 		t.Fatal("expected next page")
 	}
-	if page.Threads[0].Sender == "" || page.Threads[0].Subject == "" {
-		t.Fatalf("metadata missing: %+v", page.Threads[0])
+	if page.Threads[0].ID != "t1" || page.Threads[0].Snippet == "" || page.Threads[0].Sender != "" {
+		t.Fatalf("404 stub: %+v", page.Threads[0])
 	}
-	fake.mu.Lock()
-	lists, gets, batches := fake.listN, fake.getN, fake.batchN
-	fake.mu.Unlock()
-	if lists != 1 || batches != 1 || gets != 0 {
-		t.Fatalf("calls list=%d batch=%d get=%d (want 1/1/0)", lists, gets, batches)
+	if page.Threads[1].Sender != "Sender 2" || page.Threads[1].Subject != "Subject 2" {
+		t.Fatalf("reversed/response-id map: %+v", page.Threads[1])
+	}
+	if page.Threads[2].Sender != "Sender 3" {
+		t.Fatalf("429 retry: %+v", page.Threads[2])
+	}
+	lists, batches, gets := fake.counts()
+	if lists != 1 || batches < 2 || gets != 0 {
+		t.Fatalf("calls list=%d batch=%d get=%d (want 1/>=2/0)", lists, batches, gets)
 	}
 
 	page2, err := g.List(ctx, ListReq{Split: Important, PageToken: page.NextPageToken})
@@ -301,7 +351,25 @@ func TestGmailListPagesWithoutNPlusOne(t *testing.T) {
 	fake.mu.Lock()
 	q := fake.lastQ
 	fake.mu.Unlock()
-	if !strings.Contains(q, "zephyr") {
-		t.Fatalf("q not sent: %q", q)
+	if !strings.Contains(q, "zephyr") || !strings.Contains(q, "(") {
+		t.Fatalf("q not grouped: %q", q)
+	}
+
+	fake.resetCounts()
+	all, err := g.List(ctx, ListReq{Split: Important, MaxResults: 55})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Threads) != 55 {
+		t.Fatalf("all %d", len(all.Threads))
+	}
+	_, batches, gets = fake.counts()
+	if batches != 2 || gets != 0 {
+		t.Fatalf("chunked batch=%d get=%d (want 2/0)", batches, gets)
+	}
+
+	fake.fail500 = map[string]bool{"t2": true}
+	if _, err := g.List(ctx, ListReq{Split: Important, MaxResults: 2}); err == nil {
+		t.Fatal("expected 5xx from List")
 	}
 }

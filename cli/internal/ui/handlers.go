@@ -68,9 +68,11 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 			return m.submitSearch()
 		}
 		if k == "backspace" {
-			if m.searchQ != "" {
-				m.searchQ = m.searchQ[:len(m.searchQ)-1]
-			}
+			m.dropSearchRune()
+			return m, nil
+		}
+		if k == " " || msg.Type == tea.KeySpace {
+			m.searchQ += " "
 			return m, nil
 		}
 		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
@@ -124,6 +126,14 @@ func (m Model) handleGo(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) dropSearchRune() {
+	r := []rune(m.searchQ)
+	if len(r) == 0 {
+		return
+	}
+	m.searchQ = string(r[:len(r)-1])
+}
+
 func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.split = split
 	m.cursor = 0
@@ -133,6 +143,7 @@ func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.searchApplied = ""
 	m.nextToken = ""
 	m.loadingMore = false
+	m.listGen++
 	return m, m.loadList
 }
 
@@ -150,10 +161,13 @@ func (m Model) submitSearch() (tea.Model, tea.Cmd) {
 	m.searchApplied = q
 	m.cursor = 0
 	m.loadingMore = false
+	m.screen = screenList
+	m.listGen++
 	return m, m.loadList
 }
 
 func (m Model) exitSearch() (tea.Model, tea.Cmd) {
+	m.listGen++
 	if !m.searching {
 		return m, nil
 	}
@@ -170,6 +184,7 @@ func (m Model) pageMore() (Model, tea.Cmd) {
 	if m.nextToken == "" || m.loadingMore || m.store == nil {
 		return m, nil
 	}
+	m.listGen++
 	m.loadingMore = true
 	return m, m.loadMore
 }
@@ -273,7 +288,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case keys.Back:
 		m.screen = screenList
-		return m, m.loadList
+		return m, nil
 	case keys.Open:
 		m.openCompose(true, false)
 		return m, nil
@@ -408,6 +423,11 @@ func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
 	if ids := m.targetIDs(); len(ids) > 0 {
 		m.lastID = ids[0]
 		m.lastAct = a
+		if cur := m.current(); cur != nil && cur.ID == m.lastID {
+			m.lastThread = *cur
+		} else if m.screen == screenThread && m.thread.ID == m.lastID {
+			m.lastThread = m.thread
+		}
 	}
 	if m.screen == screenThread && a == mail.ActDone {
 		m.screen = screenList
