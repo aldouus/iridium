@@ -12,8 +12,13 @@ export IRIDIUM_VERIFY_SESSION="$session"
 printf '%s\n' "$session" >"$IRIDIUM_SESSION_FILE"
 
 # Isolated session: the binary is the pane process so it owns a real TTY + alt screen.
+# IRIDIUM_ARGS is appended after --demo (e.g. IRIDIUM_ARGS='--plain').
+cmd="exec '$IRIDIUM_BIN' --demo"
+if [[ -n "${IRIDIUM_ARGS:-}" ]]; then
+  cmd+=" $IRIDIUM_ARGS"
+fi
 tmux new-session -d -s "$session" -x "$IRIDIUM_COLS" -y "$IRIDIUM_ROWS" \
-  "exec '$IRIDIUM_BIN' --demo"
+  "$cmd"
 
 iridium_wait_for "$IRIDIUM_READY_DEFAULT"
 printf '%s\n' "$IRIDIUM_READY_DEFAULT" >"$dest/ready.expect"

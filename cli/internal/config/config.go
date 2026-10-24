@@ -14,6 +14,7 @@ type Config struct {
 	ClientID  string `json:"client_id"`
 	ClientSec string `json:"client_secret"`
 	Demo      bool   `json:"demo"`
+	Plain     bool   `json:"plain"`
 }
 
 func Dir() string {
@@ -49,10 +50,20 @@ func Load() Config {
 }
 
 func (c Config) ResolveTheme() (theme.Theme, error) {
+	var (
+		th  theme.Theme
+		err error
+	)
 	if c.ThemeFile != "" {
-		return theme.LoadFile(c.ThemeFile)
+		th, err = theme.LoadFile(c.ThemeFile)
+	} else {
+		th, err = theme.Named(c.Theme)
 	}
-	return theme.Named(c.Theme)
+	if err != nil {
+		return th, err
+	}
+	th.Plain = th.Plain || c.Plain
+	return th, nil
 }
 
 func TokenPath() string { return filepath.Join(Dir(), "token.json") }

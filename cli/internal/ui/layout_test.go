@@ -4,13 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
+
 	"iridium/internal/mail"
 	"iridium/internal/theme"
 )
 
 func TestRowKeepsThreeColumns(t *testing.T) {
 	st := theme.Monochrome().Styles()
-	line := rowLine(st, mail.Thread{Sender: "Ada Lovelace", Subject: "Notes", Snippet: "please read"}, 80, false)
+	line := rowLine(st, mail.Thread{Sender: "Ada Lovelace", Subject: "Notes", Snippet: "please read"}, 80, false, false)
 	if !strings.Contains(line, "Ada") || !strings.Contains(line, "Notes") || !strings.Contains(line, "please") {
 		t.Fatalf("%q", line)
 	}
@@ -23,6 +25,40 @@ func TestRowKeepsThreeColumns(t *testing.T) {
 	}
 	if notes-ada < 12 || please-notes < 8 {
 		t.Fatalf("columns too tight: %q", plain)
+	}
+}
+
+func TestRowFitsOneLine(t *testing.T) {
+	st := theme.Monochrome().Styles()
+	threads := []mail.Thread{
+		{Sender: "Ada Lovelace", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Unread: true},
+		{Sender: "Grace Hopper", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Unread: true, Starred: true},
+		{Sender: "Alan Kay", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting."},
+	}
+	for _, width := range []int{60, 80, 100, 160} {
+		for i, th := range threads {
+			line := rowLine(st, th, width, i == 0, i == 0)
+			if strings.Contains(line, "\n") {
+				t.Fatalf("width %d row %d wrapped: %q", width, i, stripANSI(line))
+			}
+			if got := lipgloss.Width(line); got != width {
+				t.Fatalf("width %d row %d display %d: %q", width, i, got, stripANSI(line))
+			}
+		}
+	}
+}
+
+func TestRowMarks(t *testing.T) {
+	st := theme.Monochrome().Styles()
+	marked := mail.Thread{Sender: "Ada Lovelace", Subject: "Notes", Snippet: "please read", Unread: true, Starred: true}
+	plain := stripANSI(rowLine(st, marked, 80, true, true))
+	gutter := plain[:markCols]
+	if !strings.Contains(gutter, ">") || !strings.Contains(gutter, "x") || !strings.Contains(gutter, "*") || !strings.Contains(gutter, "N") {
+		t.Fatalf("marks: %q", plain)
+	}
+	empty := stripANSI(rowLine(st, mail.Thread{Sender: "Alan Kay", Subject: "S", Snippet: "x"}, 80, false, false))
+	if strings.TrimSpace(empty[:markCols]) != "" {
+		t.Fatalf("empty marks: %q", empty)
 	}
 }
 

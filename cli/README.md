@@ -10,7 +10,7 @@ export GOOGLE_CLIENT_SECRET=...
 go run ./cmd/iridium
 ```
 
-`--demo` uses sample threads. `--theme monochrome-light` or `--theme-file path.json` overrides the default monochrome palette (ported from mise).
+`--demo` uses sample threads. `--theme monochrome-light` / `--theme high-contrast` or `--theme-file path.json` overrides the default monochrome palette (ported from mise). `--plain` (or a non-empty `NO_COLOR`) drops color and box drawing and keeps text marks for unread / star / selected.
 
 Config lives in `~/.config/iridium/config.json`:
 

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://raw.githubusercontent.com/earendil-works/pi/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
+  "name": "high-contrast",
+  "vars": {
+    "accent": "#ffff00",
+    "text": "#ffffff",
+    "muted": "#ffff00",
+    "dim": "#ffffff",
+    "border": "#ffffff",
+    "borderMuted": "#ffff00",
+    "surface": "#000000",
+    "surfaceRaised": "#000000",
+    "surfaceSelected": "#0000af",
+    "toolSurface": "#000000",
+    "toolSurfaceRaised": "#000000",
+    "success": "#ffff00",
+    "error": "#ffffff",
+    "warning": "#ffff00",
+    "successBg": "#000000",
+    "errorBg": "#000000"
+  },
+  "colors": {
+    "accent": "accent",
+    "border": "border",
+    "borderAccent": "accent",
+    "borderMuted": "borderMuted",
+    "success": "success",
+    "error": "error",
+    "warning": "warning",
+    "muted": "muted",
+    "dim": "dim",
+    "text": "text",
+    "selectedBg": "surfaceSelected"
+  },
+  "export": {
+    "pageBg": "#000000",
+    "cardBg": "#000000",
+    "infoBg": "#000000"
+  }
+}

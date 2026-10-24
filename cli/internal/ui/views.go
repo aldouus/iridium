@@ -23,9 +23,9 @@ func (m Model) View() string {
 	}
 	switch m.overlay {
 	case overlayHelp:
-		return overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height)
+		return overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height, m.theme.Accessible())
 	case overlayCommand:
-		return overlayBox(m.viewCommand(), body, m.width, m.height)
+		return overlayBox(m.viewCommand(), body, m.width, m.height, m.theme.Accessible())
 	case overlaySearch:
 		return body + "\n" + m.styles.Accent.Render("/"+m.searchQ)
 	case overlayPrompt:
@@ -76,7 +76,7 @@ func (m Model) viewList() string {
 		b.WriteString(m.styles.Dim.Render("  no messages"))
 	}
 	for i := off; i < len(vis) && i < off+bodyH; i++ {
-		b.WriteString(rowLine(m.styles, vis[i], m.width, i == m.cursor))
+		b.WriteString(rowLine(m.styles, vis[i], m.width, i == m.cursor, m.selected[vis[i].ID]))
 		b.WriteByte('\n')
 	}
 	if m.err != "" {
@@ -90,7 +90,7 @@ func (m Model) viewList() string {
 }
 
 func (m Model) viewThread() string {
-	head := m.styles.Title.Render(m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
+	head := m.styles.Title.Render(threadMarks(m.thread)+m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
 	m.vp.Height = max(3, m.height-3)
 	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
 	if m.status != "" {
@@ -116,14 +116,15 @@ func (m Model) viewCompose() string {
 	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
 }
 
-func overlayBox(inner, under string, width, height int) string {
+func overlayBox(inner, under string, width, height int, plain bool) string {
 	box := lipgloss.NewStyle().
-		Border(lipgloss.NormalBorder()).
 		Padding(1, 2).
 		Width(min(72, max(24, width-8))).
-		MaxHeight(max(6, height-4)).
-		Render(inner)
-	return center(box, width, height)
+		MaxHeight(max(6, height-4))
+	if !plain {
+		box = box.Border(lipgloss.NormalBorder())
+	}
+	return center(box.Render(inner), width, height)
 }
 
 func min(a, b int) int {

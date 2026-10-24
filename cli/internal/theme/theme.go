@@ -21,6 +21,7 @@ type Theme struct {
 	SurfaceRaised   lipgloss.Color
 	SurfaceSelected lipgloss.Color
 	PageBg          lipgloss.Color
+	Plain           bool
 }
 
 func Monochrome() Theme {
@@ -69,9 +70,31 @@ func Named(name string) (Theme, error) {
 		return Monochrome(), nil
 	case "monochrome-light", "light":
 		return MonochromeLight(), nil
+	case "high-contrast", "highcontrast", "hc":
+		return HighContrast(), nil
 	default:
 		return Theme{}, fmt.Errorf("unknown theme %q", name)
 	}
+}
+
+func HighContrast() Theme {
+	th, err := Parse(highContrastJSON)
+	if err != nil {
+		return Theme{
+			Name:            "high-contrast",
+			Accent:          "#ffff00",
+			Text:            "#ffffff",
+			Muted:           "#ffff00",
+			Dim:             "#ffffff",
+			Border:          "#ffffff",
+			BorderMuted:     "#ffff00",
+			Surface:         "#000000",
+			SurfaceRaised:   "#000000",
+			SurfaceSelected: "#0000af",
+			PageBg:          "#000000",
+		}
+	}
+	return th
 }
 
 func LoadFile(path string) (Theme, error) {
@@ -149,7 +172,23 @@ func Parse(raw []byte) (Theme, error) {
 	return base, nil
 }
 
+func noColor() bool {
+	v, ok := os.LookupEnv("NO_COLOR")
+	return ok && v != ""
+}
+
+func (t Theme) Accessible() bool {
+	return t.Plain || noColor()
+}
+
 func (t Theme) Styles() Styles {
+	if t.Accessible() {
+		return t.plainStyles()
+	}
+	return t.colorStyles()
+}
+
+func (t Theme) colorStyles() Styles {
 	return Styles{
 		Text:   lipgloss.NewStyle().Foreground(t.Text),
 		Muted:  lipgloss.NewStyle().Foreground(t.Muted),
@@ -159,13 +198,32 @@ func (t Theme) Styles() Styles {
 		Tab:    lipgloss.NewStyle().Foreground(t.Dim).Padding(0, 2),
 		TabActive: lipgloss.NewStyle().Foreground(t.Accent).Bold(true).Padding(0, 2).
 			BorderBottom(true).BorderForeground(t.Accent),
-		Row:       lipgloss.NewStyle().Foreground(t.Text).Padding(0, 1),
-		RowActive: lipgloss.NewStyle().Foreground(t.Text).Background(t.SurfaceSelected).Padding(0, 1),
+		Row:       lipgloss.NewStyle().Foreground(t.Text),
+		RowActive: lipgloss.NewStyle().Foreground(t.Text).Background(t.SurfaceSelected),
 		Button:    lipgloss.NewStyle().Foreground(t.PageBg).Background(t.Accent).Bold(true).Padding(0, 2),
 		ButtonIdle: lipgloss.NewStyle().Foreground(t.Accent).Border(lipgloss.NormalBorder()).
 			BorderForeground(t.Accent).Padding(0, 2),
 		Unread: lipgloss.NewStyle().Foreground(t.Accent),
 		Help:   lipgloss.NewStyle().Foreground(t.Dim),
+	}
+}
+
+func (t Theme) plainStyles() Styles {
+	base := lipgloss.NewStyle()
+	return Styles{
+		Text:       base,
+		Muted:      base,
+		Dim:        base,
+		Accent:     base,
+		Title:      base.Bold(true),
+		Tab:        base.Padding(0, 2),
+		TabActive:  base.Bold(true).Underline(true).Padding(0, 2),
+		Row:        base,
+		RowActive:  base.Bold(true),
+		Button:     base.Bold(true).Underline(true),
+		ButtonIdle: base,
+		Unread:     base.Bold(true),
+		Help:       base,
 	}
 }
 

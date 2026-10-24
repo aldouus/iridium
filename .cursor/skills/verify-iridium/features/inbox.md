@@ -3,12 +3,13 @@
 ## Sub-features
 
 - Tabs `Important` and `Other` (active tab uses the accent underline)
-- One row per thread: sender, subject, first-line snippet (`rowLine`)
+- One row per thread at any width: sender, subject, first-line snippet (`listRow`)
+- Leading gutter: `>` cursor, `x` selected, `*` starred, `N` unread (works without color)
 - Demo Important: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News
 - `j`/`k` (and arrows) move the cursor; `Tab` / `Shift+Tab` switch Important ↔ Other
 - `e` marks done and drops the row from Important; `z` undoes in demo
 - `/` search overlay (`/` + query at the bottom); empty list shows `no messages`
-- `x` toggles selection internally (no glyph is drawn on the row)
+- `x` / `shift+j` / `ctrl+a` toggle selection and draw `x` on the row
 
 ## How to get to it (user POV)
 
@@ -35,4 +36,5 @@ Stable strings: `Important`, `Other`, `Ada Lovelace`, `Notes from Tuesday`, `no 
 - List load is async (`loadList`). After Enter, wait until `Ada` is visible before asserting.
 - `g` starts a go-chord; the next key (`i` `o` `s` …) changes split. A stray `g` makes the following key disappear into the chord.
 - Status words (`done`, `undo`) replace the footer and are easy to miss in a snap.
-- Selection (`x`) has no on-screen mark; do not use it as a visual assert.
+- After `x`, the current row gutter contains `x`. Unread rows show `N`; Grace Hopper is starred (`*`).
+- Rows must stay one terminal line; assert Ada / Grace / Alan each appear once and the following line is not a leftover `…`.
