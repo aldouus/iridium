@@ -21,23 +21,29 @@ Evidence defaults to `/opt/cursor/artifacts/verify-iridium` (`IRIDIUM_EVIDENCE_D
 
 ## Launch
 
-Build once per drive, then give each drive its own tmux session with a fixed size (100×32). `--demo` still opens **sign-in**, not the inbox (`cli/internal/ui/app.go` `Run`: demo sets the store but `signed` stays false).
+Build once per drive, then give each drive its own tmux session with a fixed size (100×32). `--demo` opens the sample **inbox** (Important / Ada Lovelace). Sign-in is only for a real Gmail start without a token.
 
-Ready string on a fresh session:
+Ready string on a fresh `--demo` session:
 
-`Sign in to read your mail.`
+`Ada Lovelace`
 
 ```bash
 "$SCRIPTS/start.sh"
-# prints session=… ready=Sign in to read your mail. evidence=…
+# prints session=… ready=Ada Lovelace evidence=…
 ```
 
 What it does:
 
 1. `go build -o /tmp/iridium-verify/bin/iridium ./cmd/iridium` from `cli/` (artifacts mounts are often `noexec`; do not put the binary there). Stamps `$IRIDIUM_EVIDENCE_DIR/iridium.rev` with `git rev-parse HEAD`. Override with `IRIDIUM_BIN`.
-2. `tmux new-session -d -s iridium-verify-<ts>-<pid> -x 100 -y 32 "exec $BIN --demo"`.
-3. Waits until `tmux capture-pane -p` contains `Sign in to read your mail.`
+2. `tmux new-session -d -s iridium-verify-<ts>-<pid> -x 100 -y 32 "exec $BIN --demo"`. Sets `IRIDIUM_CONFIG_DIR` to `$IRIDIUM_EVIDENCE_DIR/config` unless already set.
+3. Waits until `tmux capture-pane -p` contains `Ada Lovelace`.
 4. Writes the session name to `$IRIDIUM_EVIDENCE_DIR/session.name`.
+
+To keep a shell after the process exits (quit / panic / SIGTERM proof):
+
+```bash
+IRIDIUM_VERIFY_WRAP=1 "$SCRIPTS/start.sh"
+```
 
 Teardown (only that session):
 
@@ -47,7 +53,7 @@ Teardown (only that session):
 
 ## Doctor
 
-Read-only. Exit 0 only if all three hold: binary exists and its rev stamp equals `HEAD`, the named tmux session is alive, and the pane shows the sign-in sentence or the `Important` inbox tab.
+Read-only. Exit 0 only if all three hold: binary exists and its rev stamp equals `HEAD`, the named tmux session is alive, and the pane shows the `Important` inbox (or the sign-in sentence if you launched without `--demo`).
 
 ```bash
 "$SCRIPTS/doctor.sh"
@@ -60,17 +66,16 @@ Rebuild + restart if doctor complains the rev does not match `HEAD`.
 Prefer on-screen strings over coordinates. Keys are the frozen map in `cli/internal/keys/keys.go` (help text in `cli/internal/keys/help.go`).
 
 ```bash
-"$SCRIPTS/send.sh" Enter          # open / confirm
-"$SCRIPTS/send.sh" a              # sign-in button (same as Enter on that screen)
-"$SCRIPTS/send.sh" '?'            # help overlay
+"$SCRIPTS/send.sh" '?'            # help overlay (j/k pages)
 "$SCRIPTS/send.sh" Escape
 "$SCRIPTS/send.sh" C-k            # command palette
-"$SCRIPTS/send.sh" j              # next row / scroll down in thread
+"$SCRIPTS/send.sh" j              # next row / scroll down in thread / help
 "$SCRIPTS/send.sh" k
 "$SCRIPTS/send.sh" Tab            # Important ↔ Other
 "$SCRIPTS/send.sh" e              # mark done
+"$SCRIPTS/send.sh" q              # quit from the list (not compose/search)
 "$SCRIPTS/send.sh" C-c            # quit (ctrl+c)
-"$SCRIPTS/snap.sh" after-signin
+"$SCRIPTS/snap.sh" after-inbox
 ```
 
 `send.sh` is `tmux send-keys -t "$session"` plus a short settle sleep. `snap.sh <label>` writes:
@@ -85,21 +90,26 @@ Prefer on-screen strings over coordinates. Keys are the frozen map in `cli/inter
 
 If Chrome is missing, text + ANSI are enough; say so in the evidence note. Do not block a verify on PNG. Assert on `.txt` strings, not on PNG pixels.
 
-After sign-in, the inbox is ready when the pane contains `Important` and a demo sender such as `Ada Lovelace`.
+The inbox is ready when the pane contains `Important` and a demo sender such as `Ada Lovelace`.
+
+Test-only env (guarded in `cli/internal/ui`; never for normal users):
+
+| env | effect |
+| --- | --- |
+| `IRIDIUM_LOAD_DELAY=600ms` | hold `loadList` / `loadThread` / `modify` so loading is capturable |
+| `IRIDIUM_FORCE_LOAD_ERR=list` / `thread` / `modify` | fail that async op and show the Error banner |
+| `IRIDIUM_FORCE_PANIC=1` | panic from `Init` so recover/restore can be driven |
+| `NO_COLOR=1` or `--no-color` | no ANSI color in the pane |
 
 Mapped features: [features/README.md](features/README.md).
 
-### Example: sign-in → inbox (demo)
+### Example: demo inbox
 
 ```bash
 "$SCRIPTS/start.sh"
 "$SCRIPTS/doctor.sh"
-"$SCRIPTS/snap.sh" sign-in
-"$SCRIPTS/send.sh" Enter
-# wait for Important (start.sh already waited for sign-in; poll via snap or doctor)
-"$SCRIPTS/doctor.sh"
 "$SCRIPTS/snap.sh" inbox
-# confirm side effect: none on disk for --demo (in-memory store). Config is not rewritten.
+# first paint is Important / Ada Lovelace — no sign-in
 "$SCRIPTS/stop.sh"
 ls /opt/cursor/artifacts/verify-iridium/snaps
 ```
@@ -116,7 +126,7 @@ Standards:
 
 - Drive the real user path (keys a person would press).
 - Capture the screen **before** and **after** the action.
-- Check side effects that exist: `--demo` mail is in-memory (no mailbox file). Theme/config would appear under `$IRIDIUM_CONFIG_DIR` or `~/.config/iridium/` only if the user saved one — the TUI does not write `config.json` on its own. OAuth tokens would be `$IRIDIUM_CONFIG_DIR/token.json` (or `~/.config/iridium/token.json`); do not use real Google login in cloud verify unless those secrets are present.
+- Check side effects that exist: `--demo` mail is in-memory (no mailbox file). Theme/config would appear under `$IRIDIUM_CONFIG_DIR` or `~/.config/iridium/` only if the user saved one — the TUI does not write `config.json` on its own. Compose drafts are `$IRIDIUM_CONFIG_DIR/draft.json`. OAuth tokens would be `$IRIDIUM_CONFIG_DIR/token.json` (or `~/.config/iridium/token.json`); do not use real Google login in cloud verify unless those secrets are present.
 - No mocks except the existing `--demo` / `mail.Demo()` boundary.
 
 ## Cleanup
@@ -127,8 +137,9 @@ Standards:
 
 | Feature | File |
 | --- | --- |
-| Sign in (demo) | [features/sign-in.md](features/sign-in.md) |
+| Sign in (Gmail, not `--demo`) | [features/sign-in.md](features/sign-in.md) |
 | Inbox list | [features/inbox.md](features/inbox.md) |
 | Thread | [features/thread.md](features/thread.md) |
 | Help + command palette | [features/help-command.md](features/help-command.md) |
 | Compose / reply | [features/compose.md](features/compose.md) |
+| Shell (quit, mouse, color, panic) | [features/shell.md](features/shell.md) |

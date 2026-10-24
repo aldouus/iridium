@@ -15,7 +15,7 @@ Two Go modules: `backend/` (`module mail`) and `cli/` (`module iridium`). Both r
 # API — listens on :8081; /healthz works without Google secrets
 (cd backend && go run ./cmd/server)
 
-# TUI — --demo still opens the sign-in screen; Enter (or a) loads sample mail
+# TUI — --demo opens the sample inbox (no sign-in screen)
 (cd cli && go run ./cmd/iridium --demo)
 ```
 

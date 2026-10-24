@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"iridium/internal/config"
+	"iridium/internal/keys"
 	"iridium/internal/mail"
 	"iridium/internal/theme"
 )
@@ -34,35 +37,39 @@ const (
 )
 
 type Model struct {
-	cfg      config.Config
-	theme    theme.Theme
-	styles   theme.Styles
-	store    mail.Store
-	screen   screen
-	overlay  overlay
-	width    int
-	height   int
-	split    mail.Split
-	filter   string
-	list     []mail.Thread
-	cursor   int
-	thread   mail.Thread
-	vp       viewport.Model
-	compose  textarea.Model
-	status   string
-	err      string
-	gChord   bool
-	authing  bool
-	selected map[string]bool
-	cmdQuery string
-	cmdIdx   int
-	searchQ  string
-	prompt   string
-	promptTo string
-	replyAll bool
-	forward  bool
-	lastID   string
-	lastAct  mail.Action
+	cfg       config.Config
+	theme     theme.Theme
+	styles    theme.Styles
+	store     mail.Store
+	screen    screen
+	overlay   overlay
+	width     int
+	height    int
+	split     mail.Split
+	filter    string
+	list      []mail.Thread
+	cursor    int
+	thread    mail.Thread
+	vp        viewport.Model
+	compose   textarea.Model
+	status    string
+	err       string
+	gChord    bool
+	authing   bool
+	selected  map[string]bool
+	cmdQuery  string
+	cmdIdx    int
+	searchQ   string
+	prompt    string
+	promptTo  string
+	replyAll  bool
+	forward   bool
+	lastID    string
+	lastAct   mail.Action
+	busy      string
+	spin      int
+	helpOff   int
+	recovered draftFile
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -81,11 +88,21 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 	}
 	if signedIn {
 		m.screen = screenList
+		m.busy = "Loading list…"
+	}
+	if d, err := readDraft(); err == nil && strings.TrimSpace(d.Body) != "" {
+		m.recovered = d
+		m.status = "draft recovered"
 	}
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
+	if os.Getenv("IRIDIUM_FORCE_PANIC") == "1" {
+		return func() tea.Msg {
+			panic("iridium: forced panic (IRIDIUM_FORCE_PANIC)")
+		}
+	}
 	if m.screen == screenList {
 		return m.loadList
 	}
@@ -110,6 +127,9 @@ type authMsg struct {
 type statusMsg string
 
 func (m Model) loadList() tea.Msg {
+	if err := probeLoad("list"); err != nil {
+		return listMsg{err: err}
+	}
 	if m.store == nil {
 		return listMsg{}
 	}
@@ -121,6 +141,9 @@ func (m Model) loadList() tea.Msg {
 
 func (m Model) loadThread(id string) tea.Cmd {
 	return func() tea.Msg {
+		if err := probeLoad("thread"); err != nil {
+			return threadMsg{err: err}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		th, err := m.store.Get(ctx, id)
@@ -149,15 +172,35 @@ func (m Model) modify(act mail.Action) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
+		if err := probeLoad("modify"); err != nil {
+			return failMsg{err: err}
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		for _, id := range ids {
 			if err := m.store.Modify(ctx, id, act); err != nil {
-				return statusMsg(err.Error())
+				return failMsg{err: err}
 			}
 		}
 		return statusMsg(string(act))
 	}
+}
+
+func probeLoad(op string) error {
+	if d := os.Getenv("IRIDIUM_LOAD_DELAY"); d != "" {
+		if dur, err := time.ParseDuration(d); err == nil && dur > 0 {
+			time.Sleep(dur)
+		}
+	}
+	switch os.Getenv("IRIDIUM_FORCE_LOAD_ERR") {
+	case op, "1":
+		return fmt.Errorf("couldn't load %s", op)
+	}
+	return nil
+}
+
+func spinTick() tea.Cmd {
+	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
 func (m Model) undoCmd() tea.Cmd {
@@ -257,8 +300,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp.Height = max(5, msg.Height-3)
 		m.compose.SetWidth(max(20, msg.Width-4))
 		m.compose.SetHeight(max(6, msg.Height/3))
+		m.clampHelp()
 		return m, nil
+	case busyMsg:
+		m.busy = msg.text
+		m.err = ""
+		return m, spinTick()
+	case tickMsg:
+		if m.busy == "" {
+			return m, nil
+		}
+		m.spin = (m.spin + 1) % len(spinFrames)
+		return m, spinTick()
 	case listMsg:
+		m.busy = ""
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
@@ -270,6 +325,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.err = ""
 		return m, nil
 	case threadMsg:
+		m.busy = ""
 		if msg.err != nil {
 			m.err = msg.err.Error()
 			return m, nil
@@ -278,6 +334,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp.SetContent(threadBody(msg.thread))
 		m.vp.GotoTop()
 		m.screen = screenThread
+		m.err = ""
+		return m, nil
+	case failMsg:
+		m.busy = ""
+		if msg.err != nil {
+			m.err = msg.err.Error()
+		}
 		return m, nil
 	case authMsg:
 		m.authing = false
@@ -287,15 +350,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = msg.store
 		m.screen = screenList
+		m.busy = "Loading list…"
+		m.err = ""
 		return m, m.loadList
 	case statusMsg:
+		m.busy = ""
 		m.status = string(msg)
 		if m.screen != screenCompose {
+			m.busy = "Loading list…"
 			return m, m.loadList
 		}
 		return m, nil
+	case tea.MouseMsg:
+		return m.handleMouse(msg)
 	case tea.KeyMsg:
-		return m.handleKey(msg)
+		if m.overlay == overlayHelp {
+			return m.updateHelp(msg)
+		}
+		if keys.Normalize(msg.String()) == keys.QuitList && m.screen == screenList && m.overlay == overlayNone && !m.gChord {
+			return m, tea.Quit
+		}
+		was := m.screen
+		next, cmd := m.handleKey(msg)
+		nm := next.(Model)
+		if nm.overlay == overlayHelp && m.overlay != overlayHelp {
+			nm.helpOff = 0
+		}
+		nm.syncDraft(was)
+		return nm, cmd
 	}
 	if m.screen == screenThread && m.overlay == overlayNone {
 		var cmd tea.Cmd
@@ -308,6 +390,121 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	ev := tea.MouseEvent(msg)
+	if m.overlay == overlayHelp {
+		if ev.IsWheel() {
+			if ev.Button == tea.MouseButtonWheelDown {
+				m.helpOff++
+			} else if ev.Button == tea.MouseButtonWheelUp {
+				m.helpOff--
+			}
+			m.clampHelp()
+		}
+		return m, nil
+	}
+	if m.overlay != overlayNone {
+		return m, nil
+	}
+	switch m.screen {
+	case screenList:
+		if ev.IsWheel() {
+			vis := m.visible()
+			if ev.Button == tea.MouseButtonWheelDown && m.cursor < len(vis)-1 {
+				m.cursor++
+			} else if ev.Button == tea.MouseButtonWheelUp && m.cursor > 0 {
+				m.cursor--
+			}
+			return m, nil
+		}
+		if ev.Button == tea.MouseButtonLeft && ev.Action == tea.MouseActionPress {
+			if i := m.listIndexAt(ev.Y); i >= 0 {
+				m.cursor = i
+				if cur := m.current(); cur != nil {
+					m.busy = "Opening thread…"
+					m.err = ""
+					return m, m.loadThread(cur.ID)
+				}
+			}
+		}
+		return m, nil
+	case screenThread:
+		var cmd tea.Cmd
+		m.vp, cmd = m.vp.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
+func (m Model) updateHelp(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	k := keys.Normalize(msg.String())
+	switch k {
+	case keys.Back, keys.Help:
+		m.overlay = overlayNone
+		m.helpOff = 0
+		return m, nil
+	case keys.Next, "down":
+		m.helpOff++
+	case keys.Prev, "up":
+		m.helpOff--
+	case keys.PageDown, keys.SpaceDown:
+		m.helpOff += m.helpPageSize()
+	case keys.PageUp, keys.SpaceUp:
+		m.helpOff -= m.helpPageSize()
+	case "G":
+		m.helpOff = len(helpLines())
+	case keys.Top, "home":
+		m.helpOff = 0
+	}
+	m.clampHelp()
+	return m, nil
+}
+
+func (m Model) listWindow() (off, bodyH int) {
+	bodyH = max(1, m.height-2)
+	off = m.cursor - bodyH + 1
+	if off < 0 {
+		off = 0
+	}
+	if m.cursor < off {
+		off = m.cursor
+	}
+	return off, bodyH
+}
+
+func (m Model) listIndexAt(y int) int {
+	if y < 1 {
+		return -1
+	}
+	off, bodyH := m.listWindow()
+	i := off + y - 1
+	vis := m.visible()
+	if i < 0 || i >= len(vis) || i >= off+bodyH {
+		return -1
+	}
+	return i
+}
+
+func helpLines() []string {
+	return strings.Split(strings.TrimRight(keys.Cheatsheet, "\n"), "\n")
+}
+
+func (m Model) helpPageSize() int {
+	boxH := max(6, m.height-4)
+	inner := boxH - 4 - 2 // border, padding, title, hint
+	return max(3, inner)
+}
+
+func (m *Model) clampHelp() {
+	maxOff := max(0, len(helpLines())-m.helpPageSize())
+	if m.helpOff > maxOff {
+		m.helpOff = maxOff
+	}
+	if m.helpOff < 0 {
+		m.helpOff = 0
+	}
 }
 
 func threadBody(t mail.Thread) string {
@@ -329,20 +526,10 @@ func threadBody(t mail.Thread) string {
 	return b.String()
 }
 
-func Run(cfg config.Config) error {
-	th, err := cfg.ResolveTheme()
-	if err != nil {
-		return err
-	}
-	var store mail.Store
-	signed := false
-	if cfg.Demo {
-		store = mail.Demo()
-	} else if tok, ok := mail.LoadToken(); ok && time.Now().Before(tok.Expiry.Add(time.Hour)) {
-		store = mail.NewGmail(tok.AccessToken)
-		signed = true
-	}
-	p := tea.NewProgram(New(cfg, th, store, signed), tea.WithAltScreen())
-	_, err = p.Run()
-	return err
-}
+type busyMsg struct{ text string }
+
+type failMsg struct{ err error }
+
+type tickMsg struct{}
+
+var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}

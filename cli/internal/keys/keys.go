@@ -55,6 +55,7 @@ const (
 	FilterImp     = "shift+i"
 	FilterNoReply = "shift+r"
 	Quit          = "ctrl+c"
+	QuitList      = "q"
 	Send          = "ctrl+enter"
 	SendDone      = "ctrl+shift+enter"
 

@@ -11,14 +11,16 @@ import (
 	"iridium/internal/theme"
 )
 
-func testModel() Model {
+func testModel(t *testing.T) Model {
+	t.Helper()
+	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
 	m := New(config.Config{Demo: true}, theme.Monochrome(), mail.Demo(), false)
 	m.width, m.height = 80, 24
 	return m
 }
 
 func TestSignInCentered(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	v := m.View()
 	if !strings.Contains(v, "Sign in to read your mail.") {
 		t.Fatalf("missing sentence:\n%s", v)
@@ -43,7 +45,7 @@ func TestSignInCentered(t *testing.T) {
 }
 
 func TestAuthThenListTabs(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	m = next.(Model)
 	if cmd == nil {
@@ -65,7 +67,7 @@ func TestAuthThenListTabs(t *testing.T) {
 }
 
 func TestEnterOpensThreadAndEscReturns(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.store = mail.Demo()
 	m.screen = screenList
 	next, _ := m.Update(listMsg{threads: mustList(t)})
@@ -91,7 +93,7 @@ func TestEnterOpensThreadAndEscReturns(t *testing.T) {
 }
 
 func TestThreadEnterReplyAllAndDone(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.store = mail.Demo()
 	m.screen = screenThread
 	m.thread = mail.Thread{ID: "1", Subject: "Notes", Sender: "Ada Lovelace", To: "you@local", Body: "hello"}
@@ -109,7 +111,7 @@ func TestThreadEnterReplyAllAndDone(t *testing.T) {
 }
 
 func TestVimScrollKeys(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.screen = screenThread
 	m.thread = mail.Thread{Body: strings.Repeat("line\n", 40)}
 	m.vp.Width, m.vp.Height = 40, 5
@@ -127,7 +129,7 @@ func TestVimScrollKeys(t *testing.T) {
 }
 
 func TestTabSwitchesSplit(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.store = mail.Demo()
 	m.screen = screenList
 	next, cmd := m.Update(listMsg{threads: mustList(t)})
@@ -148,7 +150,7 @@ func TestTabSwitchesSplit(t *testing.T) {
 }
 
 func TestDoneRemovesFromImportant(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	store := mail.Demo()
 	m.store = store
 	m.screen = screenList
@@ -171,7 +173,7 @@ func TestDoneRemovesFromImportant(t *testing.T) {
 }
 
 func TestHelpAndCommand(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.screen = screenList
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
 	m = next.(Model)
@@ -188,10 +190,64 @@ func TestHelpAndCommand(t *testing.T) {
 	if !strings.Contains(m.View(), "mark done") {
 		t.Fatalf("palette:\n%s", m.View())
 	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(Model)
+	m.height = 16
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'?'}})
+	m = next.(Model)
+	if strings.Contains(m.View(), "send + done") {
+		t.Fatalf("small help should page away send:\n%s", m.View())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "send + done") {
+		t.Fatalf("scrolled help missing send:\n%s", m.View())
+	}
+}
+
+func TestDemoSignedStartsOnList(t *testing.T) {
+	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
+	m := New(config.Config{Demo: true}, theme.Monochrome(), mail.Demo(), true)
+	m.width, m.height = 80, 24
+	if m.screen != screenList {
+		t.Fatalf("screen %d", m.screen)
+	}
+	if strings.Contains(m.View(), "Sign in to read your mail.") {
+		t.Fatalf("demo should skip sign-in:\n%s", m.View())
+	}
+	if !strings.Contains(m.View(), "Loading list") {
+		t.Fatalf("expected loading:\n%s", m.View())
+	}
+	next, _ := m.Update(listMsg{threads: mustList(t)})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "Ada") {
+		t.Fatalf("list:\n%s", m.View())
+	}
+}
+
+func TestQQuitsFromListNotSearch(t *testing.T) {
+	m := testModel(t)
+	m.screen = screenList
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	if cmd == nil {
+		t.Fatal("expected quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("expected QuitMsg")
+	}
+	m.overlay = overlaySearch
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = next.(Model)
+	if cmd != nil {
+		t.Fatal("q in search should type")
+	}
+	if m.searchQ != "q" {
+		t.Fatalf("search %q", m.searchQ)
+	}
 }
 
 func TestGoOtherChord(t *testing.T) {
-	m := testModel()
+	m := testModel(t)
 	m.store = mail.Demo()
 	m.screen = screenList
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
@@ -214,7 +270,7 @@ func mustList(t *testing.T) []mail.Thread {
 
 func TestComposeSendsReplyAll(t *testing.T) {
 	store := mail.Demo()
-	m := testModel()
+	m := testModel(t)
 	m.store = store
 	m.screen = screenCompose
 	m.replyAll = true

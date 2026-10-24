@@ -130,6 +130,8 @@ func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.cursor = 0
 	m.screen = screenList
 	m.overlay = overlayNone
+	m.busy = "Loading list…"
+	m.err = ""
 	return m, m.loadList
 }
 
@@ -171,6 +173,8 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		return m.goSplit(mail.Other)
 	case keys.Open:
 		if cur := m.current(); cur != nil {
+			m.busy = "Opening thread…"
+			m.err = ""
 			return m, m.loadThread(cur.ID)
 		}
 	case keys.Go:
@@ -228,6 +232,8 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case keys.Back:
 		m.screen = screenList
+		m.busy = "Loading list…"
+		m.err = ""
 		return m, m.loadList
 	case keys.Open:
 		m.openCompose(true, false)
@@ -367,6 +373,8 @@ func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
 	if m.screen == screenThread && a == mail.ActDone {
 		m.screen = screenList
 	}
+	m.busy = "Working…"
+	m.err = ""
 	return m, m.modify(a)
 }
 

@@ -48,7 +48,7 @@ filter starred   shift+s
 filter important shift+i
 filter no reply  shift+r
 scroll           j k  ctrl+d/u  ctrl+f/b  g G  space
-quit             ctrl+c
+quit             q  ctrl+c
 send             ctrl+enter
 send + done      ctrl+shift+enter
 `

@@ -41,8 +41,8 @@ if [[ -f "$dest/ready.expect" ]]; then
 fi
 if [[ -n "${session:-}" ]] && tmux has-session -t "$session" 2>/dev/null; then
   pane="$(tmux capture-pane -t "$session" -p)"
-  if [[ "$pane" == *"$expect"* ]] || [[ "$pane" == *"Sign in to read your mail."* ]] || [[ "$pane" == *"Important"* ]]; then
-    echo "OK  screen shows expected UI (matched sign-in or inbox)"
+  if [[ "$pane" == *"$expect"* ]] || [[ "$pane" == *"Ada Lovelace"* ]] || [[ "$pane" == *"Important"* ]] || [[ "$pane" == *"Sign in to read your mail."* ]]; then
+    echo "OK  screen shows expected UI (matched inbox, or sign-in when not demo)"
   else
     echo "FAIL expected screen text not found ($expect)"
     printf '%s\n' "$pane" | head -n 20

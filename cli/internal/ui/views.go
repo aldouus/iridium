@@ -1,11 +1,11 @@
 package ui
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 
-	"iridium/internal/keys"
 	"iridium/internal/mail"
 )
 
@@ -23,7 +23,7 @@ func (m Model) View() string {
 	}
 	switch m.overlay {
 	case overlayHelp:
-		return overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height)
+		return overlayBox(m.viewHelp(), body, m.width, m.height)
 	case overlayCommand:
 		return overlayBox(m.viewCommand(), body, m.width, m.height)
 	case overlaySearch:
@@ -32,6 +32,43 @@ func (m Model) View() string {
 		return body + "\n" + m.styles.Accent.Render(m.promptTo+": "+m.prompt)
 	}
 	return body
+}
+
+func (m Model) viewHelp() string {
+	lines := helpLines()
+	page := m.helpPageSize()
+	off := m.helpOff
+	if off < 0 {
+		off = 0
+	}
+	maxOff := max(0, len(lines)-page)
+	if off > maxOff {
+		off = maxOff
+	}
+	end := min(len(lines), off+page)
+	shown := strings.Join(lines[off:end], "\n")
+	inner := m.styles.Title.Render("shortcuts") + "\n" + m.styles.Text.Render(shown)
+	if maxOff > 0 {
+		inner += "\n" + m.styles.Help.Render(fmt.Sprintf("j/k scroll  %d–%d/%d", off+1, end, len(lines)))
+	}
+	return inner
+}
+
+func (m Model) statusLine() string {
+	if m.err != "" {
+		return m.styles.Title.Render("Error") + "  " + m.styles.Muted.Render(m.err)
+	}
+	if m.busy != "" {
+		frame := spinFrames[m.spin%len(spinFrames)]
+		return m.styles.Help.Render(frame + " " + m.busy)
+	}
+	if m.status != "" {
+		return m.styles.Help.Render(m.status)
+	}
+	if m.filter != "" {
+		return m.styles.Help.Render("filter " + m.filter)
+	}
+	return ""
 }
 
 func (m Model) viewSignIn() string {
@@ -61,30 +98,19 @@ func (m Model) viewList() string {
 		tabs += m.styles.TabActive.Render(string(m.split))
 	}
 	header := lipgloss.NewStyle().Width(max(1, m.width)).Render(tabs)
-	bodyH := max(1, m.height-2)
+	off, bodyH := m.listWindow()
 	vis := m.visible()
-	off := m.cursor - bodyH + 1
-	if off < 0 {
-		off = 0
-	}
-	if m.cursor < off {
-		off = m.cursor
-	}
 	var b strings.Builder
 	b.WriteString(header + "\n")
-	if len(vis) == 0 {
+	if len(vis) == 0 && m.busy == "" && m.err == "" {
 		b.WriteString(m.styles.Dim.Render("  no messages"))
 	}
 	for i := off; i < len(vis) && i < off+bodyH; i++ {
 		b.WriteString(rowLine(m.styles, vis[i], m.width, i == m.cursor))
 		b.WriteByte('\n')
 	}
-	if m.err != "" {
-		b.WriteString(m.styles.Muted.Render(m.err))
-	} else if m.status != "" {
-		b.WriteString(m.styles.Help.Render(m.status))
-	} else if m.filter != "" {
-		b.WriteString(m.styles.Help.Render("filter " + m.filter))
+	if line := m.statusLine(); line != "" {
+		b.WriteString(line)
 	}
 	return b.String()
 }
@@ -93,8 +119,8 @@ func (m Model) viewThread() string {
 	head := m.styles.Title.Render(m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
 	m.vp.Height = max(3, m.height-3)
 	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
-	if m.status != "" {
-		foot = m.styles.Help.Render(m.status)
+	if line := m.statusLine(); line != "" {
+		foot = line
 	}
 	return head + "\n" + m.vp.View() + "\n" + foot
 }
