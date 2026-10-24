@@ -8,16 +8,16 @@
 - Selected card has a blue ANSI `│` accent on its left edge; unselected cards do not
 - Latest message starts selected; `j`/`k` and arrows move the selection; `n`/`p` do the same
 - Selected card stays vertically centered; first card clamps to the top, last card clamps to the bottom
-- `ctrl+d`/`ctrl+u` and `pgup`/`pgdn` (`ctrl+f`/`ctrl+b`) scroll inside a long selected card
+- `ctrl+d`/`ctrl+y` and `pgup`/`pgdn` (`ctrl+f`/`ctrl+b`) scroll inside a long selected card; `ctrl+u` is unsubscribe
 - HTML-only bodies render as readable text (`noon version` in the Ada demo)
 - Quoted replies render as part of the card body
 - Footer of a card with files lists the filename; `a` writes the first non-empty part on the selected card
 - Save dir is `IRIDIUM_DOWNLOAD_DIR` (start.sh forwards that env into tmux) or `$TMPDIR/iridium-downloads`
 - Files are `0600`, created with `O_EXCL|O_NOFOLLOW`; a second save of the same name becomes `draft-2.txt`
 - Status footer clears when a thread opens and on every thread key except `a`
-- Footer: `j/k  cards    ctrl+d/u  scroll    enter  reply-all    e  done    esc`
+- Footer: `j/k  cards    ctrl+d/y  scroll    enter  reply-all    e  done    esc`
 - `Enter` on a selected card is reply-all (compose, owner dropped, quoting that message); `r` reply; `f` forward; `e` done and return to list
-- `Escape` returns to the list
+- `Escape` returns to the list and clears thread state so list `c` is New message
 - Terminal colors only: default fg/bg, bold/faint, ANSI 4 accent. No truecolor or 256-color in the thread pane.
 
 ## How to get to it (user POV)

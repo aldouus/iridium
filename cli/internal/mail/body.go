@@ -20,6 +20,7 @@ func (m Message) Normalized() Message {
 	raw = s.String(raw)
 	m.From = s.String(m.From)
 	m.To = s.String(m.To)
+	m.Cc = s.String(m.Cc)
 	m.Date = s.String(m.Date)
 	if strings.TrimSpace(m.Quote) == "" {
 		m.Body, m.Quote = r.quote(raw)

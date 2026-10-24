@@ -48,6 +48,7 @@ type Message struct {
 	ID          string
 	From        string
 	To          string
+	Cc          string
 	Date        string
 	Body        string
 	Quote       string
@@ -114,18 +115,4 @@ func Truncate(s string, n int) string {
 		return string(runes[:n])
 	}
 	return string(runes[:n-1]) + "…"
-}
-
-func Recipients(t Thread, replyAll bool) (to, cc string) {
-	if !replyAll {
-		return t.Sender, ""
-	}
-	to = t.Sender
-	if t.To != "" {
-		if to != "" {
-			to += ", "
-		}
-		to += t.To
-	}
-	return to, t.Cc
 }

@@ -29,8 +29,6 @@ compose          c
 select           x
 select down/up   shift+j / shift+k
 select all       ctrl+a
-expand           o
-expand all       shift+o
 next / prev msg  n / p
 go inbox         g i
 go other         g o
@@ -47,7 +45,7 @@ filter unread    shift+u
 filter starred   shift+s
 filter important shift+i
 filter no reply  shift+r
-scroll           j k  ctrl+d/u  ctrl+f/b  g G  space
+scroll           j k  ctrl+d/y  ctrl+f/b  g G  space
 quit             ctrl+c
 send             ctrl+enter
 send + done      ctrl+shift+enter

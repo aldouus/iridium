@@ -143,6 +143,7 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 			ID:          m.ID,
 			From:        header(m.Payload.Headers, "From"),
 			To:          header(m.Payload.Headers, "To"),
+			Cc:          header(m.Payload.Headers, "Cc"),
 			Date:        header(m.Payload.Headers, "Date"),
 			Body:        e.plain,
 			HTML:        strings.TrimSpace(e.plain) == "" && e.html != "",
@@ -254,6 +255,7 @@ func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
 }
 
 func (g *Gmail) Send(ctx context.Context, req SendReq) error {
+	req = req.Clean()
 	var b strings.Builder
 	fmt.Fprintf(&b, "To: %s\r\n", req.To)
 	if req.Cc != "" {

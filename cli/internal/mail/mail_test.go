@@ -35,11 +35,12 @@ func TestDemoSplitsAndDone(t *testing.T) {
 func TestSendReplyAll(t *testing.T) {
 	m := Demo()
 	th, _ := m.Get(context.Background(), "1")
-	to, _ := Recipients(th, true)
+	msg := th.Messages[len(th.Messages)-1]
+	to, cc := ReplyRecipients(msg, DemoOwner, true)
 	if to == "" {
 		t.Fatal("empty recipients")
 	}
-	if err := m.Send(context.Background(), SendReq{ThreadID: "1", To: to, Subject: "Re: Notes", Body: "ok", ReplyAll: true}); err != nil {
+	if err := m.Send(context.Background(), SendReq{ThreadID: "1", To: to, Cc: cc, Subject: "Re: Notes", Body: "ok", ReplyAll: true}); err != nil {
 		t.Fatal(err)
 	}
 	if m.Last.Body != "ok" {

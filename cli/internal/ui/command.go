@@ -16,7 +16,7 @@ type cmdItem struct {
 
 func commandItems() []cmdItem {
 	return []cmdItem{
-		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { m.openCompose(false, false); return m, nil }},
+		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { m.openNew(); return m, nil }},
 		{"search", "/", "find", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlaySearch; return m, nil }},
 		{"shortcuts", "?", "help", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayHelp; return m, nil }},
 		{"undo", "z", "unsend", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m, m.undoCmd() }},

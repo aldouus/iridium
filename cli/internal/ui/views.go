@@ -93,7 +93,7 @@ func (m Model) viewList() string {
 func (m Model) viewThread() string {
 	s := mail.Sanitizer{}
 	v := m.tview
-	v.SetSize(m.width, max(3, m.height-3))
+	headN, _, footN := threadChrome(m.height)
 	ctx := s.String(m.thread.Sender)
 	if n := len(v.msgs); n > 0 {
 		ctx += "  ·  " + strconv.Itoa(n)
@@ -103,13 +103,27 @@ func (m Model) viewThread() string {
 			ctx += " messages"
 		}
 	}
-	head := v.headerLines(s.String(m.thread.Subject), ctx)
+	meas := cellMeasure{}
 	ink := termInk{}
-	foot := ink.faint("j/k  cards    ctrl+d/u  scroll    enter  reply-all    e  done    esc")
-	if m.status != "" {
-		foot = ink.faint(s.String(m.status))
+	var parts []string
+	if headN > 0 {
+		parts = append(parts, v.headerLines(s.String(m.thread.Subject), ctx, headN))
 	}
-	return head + "\n" + v.View() + "\n" + foot
+	parts = append(parts, v.View())
+	if footN > 0 {
+		foot := "j/k  cards    ctrl+d/y  scroll    enter  reply-all    e  done    esc"
+		if m.status != "" {
+			foot = s.String(m.status)
+		}
+		parts = append(parts, ink.faint(meas.clip(foot, max(1, m.width))))
+	}
+	out := strings.Join(parts, "\n")
+	lines := strings.Split(out, "\n")
+	if m.height > 0 && len(lines) > m.height {
+		lines = lines[:m.height]
+		out = strings.Join(lines, "\n")
+	}
+	return out
 }
 
 func (m Model) viewCompose() string {
@@ -121,13 +135,29 @@ func (m Model) viewCompose() string {
 	} else if m.thread.ID != "" {
 		title = "Reply"
 	}
-	to, cc := m.replyAddresses()
+	to, cc := m.composeRecipients()
 	ink := termInk{}
 	meta := ink.faint("To  " + to)
 	if cc != "" {
 		meta += "\n" + ink.faint("Cc  "+cc)
 	}
 	return ink.bold(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + ink.faint("ctrl+enter send  esc")
+}
+
+func threadChrome(height int) (head, body, foot int) {
+	if height < 1 {
+		height = 1
+	}
+	switch {
+	case height < 2:
+		return 0, height, 0
+	case height < 3:
+		return 1, height - 1, 0
+	case height < 4:
+		return 1, height - 2, 1
+	default:
+		return 2, height - 3, 1
+	}
 }
 
 func overlayBox(inner, under string, width, height int) string {

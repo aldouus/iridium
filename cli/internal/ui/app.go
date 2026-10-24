@@ -60,6 +60,8 @@ type Model struct {
 	promptTo string
 	replyAll bool
 	forward  bool
+	mailbox  string
+	draftKey string
 	lastID   string
 	lastAct  mail.Action
 }
@@ -68,6 +70,10 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 	ta := textarea.New()
 	ta.Placeholder = "Write a reply…"
 	ta.CharLimit = 0
+	mailbox := cfg.Mailbox
+	if cfg.Demo {
+		mailbox = mail.DemoOwner
+	}
 	m := Model{
 		cfg:      cfg,
 		theme:    th,
@@ -76,6 +82,7 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 		split:    mail.Important,
 		compose:  ta,
 		selected: map[string]bool{},
+		mailbox:  mailbox,
 	}
 	if signedIn {
 		m.screen = screenList
@@ -101,8 +108,9 @@ type threadMsg struct {
 }
 
 type authMsg struct {
-	store mail.Store
-	err   error
+	store   mail.Store
+	mailbox string
+	err     error
 }
 
 type statusMsg string
@@ -129,7 +137,7 @@ func (m Model) loadThread(id string) tea.Cmd {
 func (m Model) doAuth() tea.Cmd {
 	return func() tea.Msg {
 		if m.cfg.Demo || m.cfg.ClientID == "" {
-			return authMsg{store: mail.Demo()}
+			return authMsg{store: mail.Demo(), mailbox: mail.DemoOwner}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
@@ -137,7 +145,12 @@ func (m Model) doAuth() tea.Cmd {
 		if err != nil {
 			return authMsg{err: err}
 		}
-		return authMsg{store: mail.NewGmail(tok.AccessToken)}
+		box := m.cfg.Mailbox
+		if email, err := mail.ProfileEmail(ctx, tok.AccessToken); err == nil && email != "" {
+			box = email
+			_ = config.SaveMailbox(email)
+		}
+		return authMsg{store: mail.NewGmail(tok.AccessToken), mailbox: box}
 	}
 }
 
@@ -251,9 +264,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.tview.SetSize(m.width, max(3, m.height-3))
-		m.compose.SetWidth(max(20, msg.Width-4))
-		m.compose.SetHeight(max(6, msg.Height/3))
+		m.sizeThread()
+		cw := msg.Width - 4
+		if cw < 1 {
+			cw = 1
+		}
+		ch := msg.Height / 3
+		if ch < 1 {
+			ch = 1
+		}
+		m.compose.SetWidth(cw)
+		m.compose.SetHeight(ch)
 		return m, nil
 	case listMsg:
 		if msg.err != nil {
@@ -274,7 +295,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = ""
 		m.thread = msg.thread
 		m.tview = newThreadView(msg.thread)
-		m.tview.SetSize(m.width, max(3, m.height-3))
+		m.sizeThread()
 		m.screen = screenThread
 		return m, nil
 	case authMsg:
@@ -284,6 +305,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.store = msg.store
+		if msg.mailbox != "" {
+			m.mailbox = msg.mailbox
+			m.cfg.Mailbox = msg.mailbox
+		}
 		m.screen = screenList
 		return m, m.loadList
 	case statusMsg:
@@ -303,11 +328,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) replyAddresses() (to, cc string) {
-	if len(m.tview.msgs) > 0 {
-		return m.tview.replyAddresses(m.replyAll)
+func (m *Model) sizeThread() {
+	_, body, _ := threadChrome(m.height)
+	m.tview.SetSize(max(1, m.width), body)
+}
+
+func (m Model) composeRecipients() (to, cc string) {
+	if m.thread.ID == "" || len(m.tview.msgs) == 0 {
+		return "", ""
 	}
-	return mail.Recipients(m.thread, m.replyAll)
+	return mail.ReplyRecipients(m.tview.selected(), m.mailbox, m.replyAll)
+}
+
+func (m *Model) leaveThread() {
+	m.thread = mail.Thread{}
+	m.tview = threadView{}
 }
 
 func Run(cfg config.Config) error {

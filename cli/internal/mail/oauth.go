@@ -104,8 +104,37 @@ func Login(ctx context.Context, clientID, secret string) (Token, error) {
 			return Token{}, err
 		}
 		t := Token{AccessToken: tok.AccessToken, RefreshToken: tok.RefreshToken, Expiry: tok.Expiry}
-		return t, SaveToken(t)
+		if err := SaveToken(t); err != nil {
+			return t, err
+		}
+		if email, err := ProfileEmail(ctx, t.AccessToken); err == nil && email != "" {
+			_ = config.SaveMailbox(email)
+		}
+		return t, nil
 	}
+}
+
+func ProfileEmail(ctx context.Context, accessToken string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://openidconnect.googleapis.com/v1/userinfo", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	var u struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&u); err != nil {
+		return "", err
+	}
+	if u.Email == "" {
+		return "", fmt.Errorf("no email")
+	}
+	return u.Email, nil
 }
 
 func openBrowser(u string) error {

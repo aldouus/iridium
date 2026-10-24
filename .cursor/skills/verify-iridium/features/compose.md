@@ -2,9 +2,10 @@
 
 ## Sub-features
 
-- Thread `Enter` → `Reply all` on the selected card: owner dropped, recipients deduped, body quotes that message
-- Thread `r` → `Reply`; `f` → `Forward` (body prefixed with `----------`)
-- List `c` → `New message` (empty recipients — there is no To/Subject editor)
+- Thread `Enter` → `Reply all` on the selected card: `net/mail` parse, owner dropped by addr-spec, cc minus to/owner, body quotes Body+Quote with caret on the first line
+- Thread `r` on your own card → original To; `f` → `Forward` with the same To the screen shows
+- List `c` and palette compose → `New message` (empty To, no ThreadID)
+- Re-opening the same compose after esc restores the textarea
 - Footer: `ctrl+enter send  esc`
 - Demo `Send` appends a `sent-*` thread and records `store.Last`; `z` undoes in demo only
 
@@ -20,7 +21,7 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Enter            # list
 "$SCRIPTS/send.sh" Enter            # thread
 "$SCRIPTS/send.sh" Enter            # reply-all
-"$SCRIPTS/snap.sh" reply-all        # Reply all, To  Ada Lovelace, quoted selected card
+"$SCRIPTS/snap.sh" reply-all        # Reply all, To  Ada Lovelace <ada@local>, Cc  "Hopper, Grace" <grace@local>
 "$SCRIPTS/send.sh" Escape           # discard
 ```
 

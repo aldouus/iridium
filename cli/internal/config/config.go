@@ -13,6 +13,7 @@ type Config struct {
 	ThemeFile string `json:"theme_file"`
 	ClientID  string `json:"client_id"`
 	ClientSec string `json:"client_secret"`
+	Mailbox   string `json:"mailbox"`
 	Demo      bool   `json:"demo"`
 }
 
@@ -58,3 +59,20 @@ func (c Config) ResolveTheme() (theme.Theme, error) {
 func TokenPath() string { return filepath.Join(Dir(), "token.json") }
 
 func EnsureDir() error { return os.MkdirAll(Dir(), 0o700) }
+
+func SaveMailbox(email string) error {
+	if err := EnsureDir(); err != nil {
+		return err
+	}
+	path := filepath.Join(Dir(), "config.json")
+	cfg := Config{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &cfg)
+	}
+	cfg.Mailbox = email
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, raw, 0o600)
+}

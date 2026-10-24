@@ -206,7 +206,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Search:
 		m.overlay = overlaySearch
 	case keys.Compose:
-		m.openCompose(false, false)
+		m.openNew()
 	case keys.Label:
 		return m.openPrompt("label")
 	case keys.RemoveLabel, keys.RemoveNext, keys.RemovePrev, keys.RemoveAll:
@@ -233,9 +233,10 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	if k != "a" {
 		m.status = ""
 	}
-	m.tview.SetSize(m.width, max(3, m.height-3))
+	m.sizeThread()
 	switch k {
 	case keys.Back:
+		m.leaveThread()
 		m.screen = screenList
 		return m, m.loadList
 	case keys.Open:
@@ -266,8 +267,10 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	case keys.Undo:
 		return m, m.undoCmd()
 	case keys.Compose:
-		m.openCompose(false, false)
+		m.openNew()
 		return m, nil
+	case keys.Unsubscribe:
+		return m.act(mail.ActUnsub)
 	case keys.Search:
 		m.overlay = overlaySearch
 		return m, nil
@@ -428,17 +431,16 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 	body := m.compose.Value()
 	th := m.thread
-	to, cc := m.replyAddresses()
-	if m.forward {
-		to = ""
-	}
+	to, cc := m.composeRecipients()
 	subj := th.Subject
 	if m.forward && subj != "" && !hasPrefixFold(subj, "fwd:") {
 		subj = "Fwd: " + subj
 	} else if subj != "" && !hasPrefixFold(subj, "re:") {
 		subj = "Re: " + subj
 	}
-	req := mail.SendReq{ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body, ReplyAll: m.replyAll, AndDone: andDone}
+	req := mail.SendReq{ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body, ReplyAll: m.replyAll, AndDone: andDone}.Clean()
+	m.compose.SetValue("")
+	m.draftKey = ""
 	m.compose.Blur()
 	if m.thread.ID != "" {
 		m.screen = screenThread
@@ -460,14 +462,19 @@ func hasPrefixFold(s, p string) bool {
 }
 
 func (m *Model) openCompose(replyAll, forward bool) {
-	m.screen = screenCompose
 	m.replyAll = replyAll
 	m.forward = forward
+	key := m.composeKey()
+	m.screen = screenCompose
+	if m.draftKey == key {
+		m.compose.Focus()
+		return
+	}
 	switch {
 	case forward:
 		body := m.thread.Body
-		if msg := m.tview.selected(); msg.Body != "" {
-			body = msg.Body
+		if msg := m.tview.selected(); msg.CardText() != "" {
+			body = msg.CardText()
 		}
 		m.compose.SetValue("\n\n----------\n" + body)
 	case m.thread.ID != "" && len(m.tview.msgs) > 0:
@@ -475,7 +482,43 @@ func (m *Model) openCompose(replyAll, forward bool) {
 	default:
 		m.compose.SetValue("")
 	}
+	m.draftKey = key
+	m.caretHome()
 	m.compose.Focus()
+}
+
+func (m *Model) openNew() {
+	m.leaveThread()
+	m.replyAll = false
+	m.forward = false
+	m.screen = screenCompose
+	if m.draftKey != "new" {
+		m.compose.SetValue("")
+		m.draftKey = "new"
+	}
+	m.caretHome()
+	m.compose.Focus()
+}
+
+func (m Model) composeKey() string {
+	if m.thread.ID == "" || len(m.tview.msgs) == 0 {
+		return "new"
+	}
+	kind := "reply"
+	switch {
+	case m.forward:
+		kind = "fwd"
+	case m.replyAll:
+		kind = "replyall"
+	}
+	return kind + "|" + m.thread.ID + "|" + m.tview.selected().ID
+}
+
+func (m *Model) caretHome() {
+	for m.compose.Line() > 0 {
+		m.compose.CursorUp()
+	}
+	m.compose.CursorStart()
 }
 
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
@@ -484,6 +527,7 @@ func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
 		m.lastAct = a
 	}
 	if m.screen == screenThread && a == mail.ActDone {
+		m.leaveThread()
 		m.screen = screenList
 	}
 	return m, m.modify(a)

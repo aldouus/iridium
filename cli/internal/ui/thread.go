@@ -3,9 +3,10 @@ package ui
 import (
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	netmail "net/mail"
+
+	"github.com/charmbracelet/lipgloss"
 
 	"iridium/internal/mail"
 )
@@ -21,7 +22,6 @@ type threadView struct {
 	inner  int
 	width  int
 	height int
-	cards  []threadCard
 }
 
 type threadCard struct {
@@ -32,7 +32,7 @@ type threadCard struct {
 func newThreadView(t mail.Thread) threadView {
 	msgs := append([]mail.Message(nil), t.Messages...)
 	if len(msgs) == 0 {
-		n := mail.Message{From: t.Sender, To: t.To, Body: stripRepeatedHeader(t)}.Normalized()
+		n := mail.Message{From: t.Sender, To: t.To, Cc: t.Cc, Body: stripRepeatedHeader(t)}.Normalized()
 		msgs = []mail.Message{n}
 	}
 	n := len(msgs)
@@ -66,6 +66,7 @@ func (v *threadView) SetSize(width, height int) {
 	}
 	v.width = width
 	v.height = height
+	v.clampInner()
 }
 
 func (v threadView) columnWidth() int {
@@ -73,8 +74,8 @@ func (v threadView) columnWidth() int {
 	if w > maxColumn {
 		w = maxColumn
 	}
-	if w < 20 {
-		return max(1, v.width)
+	if w < 1 {
+		return 1
 	}
 	return w
 }
@@ -91,6 +92,7 @@ func (v *threadView) next() bool {
 	if v.sel < len(v.msgs)-1 {
 		v.sel++
 		v.inner = 0
+		v.clampInner()
 		return true
 	}
 	return false
@@ -100,6 +102,7 @@ func (v *threadView) prev() bool {
 	if v.sel > 0 {
 		v.sel--
 		v.inner = 0
+		v.clampInner()
 		return true
 	}
 	return false
@@ -108,6 +111,7 @@ func (v *threadView) prev() bool {
 func (v *threadView) selectFirst() {
 	v.sel = 0
 	v.inner = 0
+	v.clampInner()
 }
 
 func (v *threadView) selectLast() {
@@ -115,18 +119,25 @@ func (v *threadView) selectLast() {
 		v.sel = n - 1
 	}
 	v.inner = 0
+	v.clampInner()
 }
 
 func (v *threadView) scrollInner(delta int) {
-	v.layout()
-	if v.sel < 0 || v.sel >= len(v.cards) {
+	v.inner += delta
+	v.clampInner()
+}
+
+func (v *threadView) clampInner() {
+	cards := v.cards()
+	if v.sel < 0 || v.sel >= len(cards) {
+		v.inner = 0
 		return
 	}
-	maxInner := v.cards[v.sel].height - v.height
+	maxInner := cards[v.sel].height - v.height
 	if maxInner < 0 {
-		maxInner = 0
+		v.inner = 0
+		return
 	}
-	v.inner += delta
 	if v.inner < 0 {
 		v.inner = 0
 	}
@@ -154,23 +165,24 @@ func (v threadView) attachment() (mail.Attachment, bool) {
 	return mail.Attachment{}, false
 }
 
-func (v *threadView) layout() {
+func (v threadView) cards() []threadCard {
 	col := v.columnWidth()
-	v.cards = v.cards[:0]
+	out := make([]threadCard, 0, len(v.msgs))
 	ink := termInk{}
 	for i, msg := range v.msgs {
-		c := cardRenderer{width: col, selected: i == v.sel, ink: ink}.render(msg)
-		v.cards = append(v.cards, c)
+		out = append(out, cardRenderer{width: col, selected: i == v.sel, ink: ink}.render(msg))
 	}
+	return out
 }
 
 func (v threadView) stack() (lines []string, tops []int, total int) {
+	cards := v.cards()
 	y := 0
-	for i, c := range v.cards {
+	for i, c := range cards {
 		tops = append(tops, y)
-		lines = append(lines, c.lines...)
+		lines = append(lines, append([]string(nil), c.lines...)...)
 		y += c.height
-		if i < len(v.cards)-1 {
+		if i < len(cards)-1 {
 			for g := 0; g < cardGap; g++ {
 				lines = append(lines, "")
 				y++
@@ -180,26 +192,9 @@ func (v threadView) stack() (lines []string, tops []int, total int) {
 	return lines, tops, y
 }
 
-func (v *threadView) recenter() {
-	if len(v.cards) == 0 || v.sel < 0 || v.sel >= len(v.cards) {
-		v.inner = 0
-		return
-	}
-	maxInner := v.cards[v.sel].height - v.height
-	if maxInner < 0 {
-		v.inner = 0
-		return
-	}
-	if v.inner < 0 {
-		v.inner = 0
-	}
-	if v.inner > maxInner {
-		v.inner = maxInner
-	}
-}
-
-func (v *threadView) offset() int {
-	if len(v.cards) == 0 {
+func (v threadView) offset() int {
+	cards := v.cards()
+	if len(cards) == 0 {
 		return 0
 	}
 	_, tops, total := v.stack()
@@ -207,10 +202,10 @@ func (v *threadView) offset() int {
 	if i < 0 {
 		i = 0
 	}
-	if i >= len(v.cards) {
-		i = len(v.cards) - 1
+	if i >= len(cards) {
+		i = len(cards) - 1
 	}
-	cardH := v.cards[i].height
+	cardH := cards[i].height
 	viewH := v.height
 	if cardH > viewH {
 		return tops[i] + v.inner
@@ -229,9 +224,7 @@ func (v *threadView) offset() int {
 	return desired
 }
 
-func (v *threadView) View() string {
-	v.layout()
-	v.recenter()
+func (v threadView) View() string {
 	lines, _, _ := v.stack()
 	start := v.offset()
 	if start < 0 {
@@ -248,6 +241,9 @@ func (v *threadView) View() string {
 	for len(visible) < v.height {
 		visible = append(visible, "")
 	}
+	if v.height >= 0 && len(visible) > v.height {
+		visible = visible[:v.height]
+	}
 	pad := strings.Repeat(" ", v.columnPad())
 	for i, ln := range visible {
 		visible[i] = pad + ln
@@ -255,37 +251,31 @@ func (v *threadView) View() string {
 	return strings.Join(visible, "\n")
 }
 
-func (v threadView) headerLines(subject, context string) string {
+func (v threadView) headerLines(subject, context string, lines int) string {
+	if lines <= 0 {
+		return ""
+	}
 	ink := termInk{}
 	col := v.columnWidth()
+	m := cellMeasure{}
 	pad := strings.Repeat(" ", v.columnPad())
-	subj := ink.bold(clip(subject, col))
-	ctx := ink.faint(clip(context, col))
-	return pad + subj + "\n" + pad + ctx
-}
-
-func (v threadView) replyAddresses(replyAll bool) (to, cc string) {
-	msg := v.selected()
-	var list addrList
-	if replyAll {
-		list.add(msg.From)
-		list.add(msg.To)
-	} else {
-		list.add(msg.From)
+	subj := ink.bold(m.clip(subject, col))
+	if lines == 1 {
+		return pad + subj
 	}
-	list.dropOwner()
-	return list.String(), ""
+	ctx := ink.faint(m.clip(context, col))
+	return pad + subj + "\n" + pad + ctx
 }
 
 func (v threadView) quoteSelected() string {
 	msg := v.selected()
-	body := strings.TrimSpace(msg.Body)
+	body := msg.CardText()
 	if body == "" {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n\n")
-	who := msg.From
+	b.WriteByte('\n')
+	who := mail.DisplayName(msg.From)
 	if who == "" {
 		who = "someone"
 	}
@@ -303,53 +293,6 @@ func (v threadView) quoteSelected() string {
 		b.WriteByte('\n')
 	}
 	return b.String()
-}
-
-type addrList struct {
-	seen  map[string]bool
-	items []string
-}
-
-func (a *addrList) add(raw string) {
-	if a.seen == nil {
-		a.seen = map[string]bool{}
-	}
-	for _, part := range strings.Split(raw, ",") {
-		s := strings.TrimSpace(part)
-		if s == "" {
-			continue
-		}
-		key := strings.ToLower(s)
-		if a.seen[key] {
-			continue
-		}
-		a.seen[key] = true
-		a.items = append(a.items, s)
-	}
-}
-
-func (a *addrList) dropOwner() {
-	out := a.items[:0]
-	for _, s := range a.items {
-		if ownerAddr(s) {
-			delete(a.seen, strings.ToLower(s))
-			continue
-		}
-		out = append(out, s)
-	}
-	a.items = out
-}
-
-func (a addrList) String() string {
-	return strings.Join(a.items, ", ")
-}
-
-func ownerAddr(s string) bool {
-	n := strings.ToLower(strings.TrimSpace(s))
-	if n == "you" || n == "you@local" {
-		return true
-	}
-	return strings.Contains(n, "you@local")
 }
 
 type termInk struct{}
@@ -383,27 +326,32 @@ type cardRenderer struct {
 
 func (r cardRenderer) render(msg mail.Message) threadCard {
 	s := mail.Sanitizer{}
+	m := cellMeasure{}
 	inner := r.width - 2
-	if inner < 8 {
-		inner = 8
+	if inner < 1 {
+		inner = 1
 	}
-	who := s.String(msg.From)
+	if inner > r.width {
+		inner = r.width
+	}
+	who := mail.DisplayName(s.String(msg.From))
 	if who == "" {
 		who = "unknown"
 	}
 	date := cardDate(s.String(msg.Date))
 	head := r.header(who, date, inner)
-	body := s.String(msg.Body)
-	if msg.Quote != "" {
-		body = strings.TrimSpace(body + "\n\n" + s.String(msg.Quote))
-	}
+	body := s.String(msg.CardText())
 	var content []string
 	content = append(content, head)
 	content = append(content, "")
 	if body != "" {
-		content = append(content, strings.Split(wrapText(body, inner), "\n")...)
+		content = append(content, strings.Split(m.wrap(body, inner), "\n")...)
 	}
-	content = append(content, r.ink.faint(strings.Repeat("─", inner)))
+	ruleW := inner
+	if ruleW < 1 {
+		ruleW = 1
+	}
+	content = append(content, r.ink.faint(strings.Repeat("─", ruleW)))
 	if foot := r.footer(msg, inner); foot != "" {
 		content = append(content, foot)
 	}
@@ -419,20 +367,22 @@ func (r cardRenderer) render(msg mail.Message) threadCard {
 }
 
 func (r cardRenderer) header(who, date string, inner int) string {
-	dateW := utf8.RuneCountInString(date)
+	m := cellMeasure{}
+	date = m.clip(date, inner)
+	dateW := m.width(date)
 	nameW := inner - dateW
 	if dateW > 0 {
 		nameW--
 	}
 	if nameW < 1 {
-		nameW = 1
+		nameW = min(1, inner)
 	}
-	name := clip(who, nameW)
-	gap := inner - utf8.RuneCountInString(name) - dateW
-	if gap < 1 && date != "" {
+	name := m.clip(who, nameW)
+	gap := inner - m.width(name) - dateW
+	if gap < 1 && date != "" && inner > dateW {
 		gap = 1
-		name = clip(who, inner-dateW-1)
-		gap = inner - utf8.RuneCountInString(name) - dateW
+		name = m.clip(who, inner-dateW-1)
+		gap = inner - m.width(name) - dateW
 	}
 	if gap < 0 {
 		gap = 0
@@ -442,6 +392,7 @@ func (r cardRenderer) header(who, date string, inner int) string {
 
 func (r cardRenderer) footer(msg mail.Message, inner int) string {
 	s := mail.Sanitizer{}
+	m := cellMeasure{}
 	var parts []string
 	if to := s.String(msg.To); to != "" {
 		parts = append(parts, "To  "+to)
@@ -452,21 +403,7 @@ func (r cardRenderer) footer(msg mail.Message, inner int) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return r.ink.faint(clip(strings.Join(parts, "  ·  "), inner))
-}
-
-func clip(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	runes := []rune(s)
-	if n < 2 {
-		return string(runes[:n])
-	}
-	return string(runes[:n-1]) + "…"
+	return r.ink.faint(m.clip(strings.Join(parts, "  ·  "), inner))
 }
 
 func cardDate(s string) string {
@@ -485,36 +422,65 @@ func cardDate(s string) string {
 	return strings.ToUpper(s)
 }
 
-func wrapText(s string, width int) string {
+type cellMeasure struct{}
+
+func (cellMeasure) width(s string) int {
+	return lipgloss.Width(s)
+}
+
+func (m cellMeasure) clip(s string, n int) string {
+	s = expandTabs(s)
+	if n <= 0 {
+		return ""
+	}
+	if m.width(s) <= n {
+		return s
+	}
+	if n == 1 {
+		return "…"
+	}
+	var b strings.Builder
+	for _, r := range s {
+		next := b.String() + string(r)
+		if m.width(next) > n-1 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String() + "…"
+}
+
+func (m cellMeasure) wrap(s string, width int) string {
+	s = expandTabs(s)
 	if width < 1 {
 		width = 1
 	}
 	var out []string
 	for _, line := range strings.Split(s, "\n") {
-		out = append(out, wrapLine(line, width)...)
+		out = append(out, m.wrapLine(line, width)...)
 	}
 	return strings.Join(out, "\n")
 }
 
-func wrapLine(s string, width int) []string {
+func (m cellMeasure) wrapLine(s string, width int) []string {
 	if s == "" {
 		return []string{""}
 	}
-	if utf8.RuneCountInString(s) <= width {
+	if m.width(s) <= width {
 		return []string{s}
 	}
 	var out []string
 	for _, word := range strings.Fields(s) {
 		if len(out) == 0 {
-			out = append(out, breakWord(word, width)...)
+			out = append(out, m.breakWord(word, width)...)
 			continue
 		}
 		last := out[len(out)-1]
-		if utf8.RuneCountInString(last)+1+utf8.RuneCountInString(word) <= width {
+		if m.width(last)+1+m.width(word) <= width {
 			out[len(out)-1] = last + " " + word
 			continue
 		}
-		out = append(out, breakWord(word, width)...)
+		out = append(out, m.breakWord(word, width)...)
 	}
 	if len(out) == 0 {
 		return []string{""}
@@ -522,22 +488,34 @@ func wrapLine(s string, width int) []string {
 	return out
 }
 
-func breakWord(s string, width int) []string {
+func (m cellMeasure) breakWord(s string, width int) []string {
 	if width < 1 {
 		width = 1
 	}
-	runes := []rune(s)
-	if len(runes) <= width {
+	if m.width(s) <= width {
 		return []string{s}
 	}
 	var out []string
-	for len(runes) > 0 {
-		n := width
-		if n > len(runes) {
-			n = len(runes)
+	var cur strings.Builder
+	for _, r := range s {
+		next := cur.String() + string(r)
+		if cur.Len() > 0 && m.width(next) > width {
+			out = append(out, cur.String())
+			cur.Reset()
+			cur.WriteRune(r)
+			continue
 		}
-		out = append(out, string(runes[:n]))
-		runes = runes[n:]
+		cur.WriteRune(r)
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	if len(out) == 0 {
+		return []string{""}
 	}
 	return out
+}
+
+func expandTabs(s string) string {
+	return strings.ReplaceAll(s, "\t", "    ")
 }

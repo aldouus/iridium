@@ -63,7 +63,7 @@ const (
 	PageDown   = "ctrl+f"
 	PageUp     = "ctrl+b"
 	HalfDown   = "ctrl+d"
-	HalfUp     = "ctrl+u"
+	HalfUp     = "ctrl+y"
 	Top        = "g"
 	Bottom     = "G"
 	SpaceDown  = " "
