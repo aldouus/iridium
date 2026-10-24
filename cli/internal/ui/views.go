@@ -92,7 +92,7 @@ func (m Model) viewList() string {
 func (m Model) viewThread() string {
 	head := m.styles.Title.Render(m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
 	m.vp.Height = max(3, m.height-3)
-	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
+	foot := m.styles.Help.Render("j/k  n/p  o expand  a save  enter reply-all  e done  esc")
 	if m.status != "" {
 		foot = m.styles.Help.Render(m.status)
 	}

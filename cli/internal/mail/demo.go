@@ -15,8 +15,13 @@ type Memory struct {
 }
 
 func Demo() *Memory {
+	draft := []byte("Iridium draft v2\ncircled sections: intro, API\n")
 	return &Memory{threads: []Thread{
-		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important},
+		{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes from Tuesday", Snippet: "Can you look at the attached draft before noon?", Body: "Ada Lovelace\nNotes from Tuesday\n\nCan you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada", Unread: true, Split: Important, Messages: []Message{
+			{ID: "1a", From: "Ada Lovelace", To: "you@local", Date: "Tue 10:04", Body: "Can you look at the attached draft before noon?\nI circled the sections that still feel soft.\n\n— Ada"},
+			{ID: "1b", From: "You", To: "Ada Lovelace", Date: "Tue 10:18", Body: "Looks good — a few notes inline.\n\nOn Tuesday, Ada Lovelace wrote:\n> Can you look at the attached draft before noon?\n> I circled the sections that still feel soft."},
+			{ID: "1c", From: "Ada Lovelace", To: "you@local", Date: "Tue 11:02", HTML: true, Body: "<p>Updated draft is the <b>noon</b> version.</p><p>Please review the circled sections.</p>", Attachments: []Attachment{{Filename: "draft.txt", MimeType: "text/plain", Size: len(draft), Data: draft}}},
+		}},
 		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
 		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
@@ -78,6 +83,13 @@ func (m *Memory) Get(_ context.Context, id string) (Thread, error) {
 	defer m.mu.Unlock()
 	for _, t := range m.threads {
 		if t.ID == id {
+			if len(t.Messages) > 0 {
+				msgs := make([]Message, len(t.Messages))
+				for i, msg := range t.Messages {
+					msgs[i] = msg.Normalized()
+				}
+				t.Messages = msgs
+			}
 			return t, nil
 		}
 	}

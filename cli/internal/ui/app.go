@@ -47,6 +47,7 @@ type Model struct {
 	list     []mail.Thread
 	cursor   int
 	thread   mail.Thread
+	tview    threadView
 	vp       viewport.Model
 	compose  textarea.Model
 	status   string
@@ -275,8 +276,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.thread = msg.thread
-		m.vp.SetContent(threadBody(msg.thread))
+		m.tview = newThreadView(msg.thread, m.styles)
 		m.vp.GotoTop()
+		m.refreshThread()
 		m.screen = screenThread
 		return m, nil
 	case authMsg:
@@ -310,23 +312,16 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func threadBody(t mail.Thread) string {
-	var b strings.Builder
-	b.WriteString(t.Subject)
-	b.WriteString("\n")
-	if t.Sender != "" {
-		b.WriteString("From  ")
-		b.WriteString(t.Sender)
-		b.WriteString("\n")
+func (m *Model) refreshThread() {
+	m.vp.SetContent(m.tview.Render())
+	y := m.tview.focusLine()
+	if y < m.vp.YOffset {
+		m.vp.SetYOffset(y)
+		return
 	}
-	if t.To != "" {
-		b.WriteString("To    ")
-		b.WriteString(t.To)
-		b.WriteString("\n")
+	if m.vp.Height > 0 && y >= m.vp.YOffset+m.vp.Height {
+		m.vp.SetYOffset(y)
 	}
-	b.WriteString("\n")
-	b.WriteString(t.Body)
-	return b.String()
 }
 
 func Run(cfg config.Config) error {

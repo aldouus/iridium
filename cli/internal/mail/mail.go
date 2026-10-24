@@ -24,23 +24,44 @@ const (
 )
 
 type Thread struct {
-	ID      string
-	Sender  string
-	To      string
-	Cc      string
-	Subject string
-	Snippet string
-	Body    string
-	Unread  bool
-	Starred bool
-	Split   Split
-	Done    bool
-	Muted   bool
-	Trash   bool
-	Spam    bool
-	Draft   bool
-	SentBox bool
-	Remind  time.Time
+	ID       string
+	Sender   string
+	To       string
+	Cc       string
+	Subject  string
+	Snippet  string
+	Body     string
+	Unread   bool
+	Starred  bool
+	Split    Split
+	Done     bool
+	Muted    bool
+	Trash    bool
+	Spam     bool
+	Draft    bool
+	SentBox  bool
+	Remind   time.Time
+	Messages []Message
+}
+
+type Message struct {
+	ID          string
+	From        string
+	To          string
+	Date        string
+	Body        string
+	Quote       string
+	HTML        bool
+	Attachments []Attachment
+}
+
+type Attachment struct {
+	Filename     string
+	MimeType     string
+	Size         int
+	Data         []byte
+	AttachmentID string
+	MessageID    string
 }
 
 type SendReq struct {

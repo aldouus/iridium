@@ -2,6 +2,8 @@ package ui
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -287,11 +289,52 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		m.vp.LineDown(1)
 	case keys.ScrollUp, "up":
 		m.vp.LineUp(1)
-	case keys.NextMsg, keys.Expand:
-		m.vp.ScrollDown(8)
-	case keys.PrevMsg, keys.ExpandAll:
-		m.vp.ScrollUp(8)
+	case keys.NextMsg:
+		m.tview.next()
+		m.refreshThread()
+	case keys.PrevMsg:
+		m.tview.prev()
+		m.refreshThread()
+	case keys.Expand:
+		m.tview.toggle()
+		m.refreshThread()
+	case keys.ExpandAll, "O":
+		m.tview.toggleAll()
+		m.refreshThread()
+	case "a":
+		return m.saveFocusAttachment()
 	}
+	return m, nil
+}
+
+func (m Model) saveFocusAttachment() (tea.Model, tea.Cmd) {
+	att, ok := m.tview.attachment()
+	if !ok {
+		m.status = "no attachments"
+		return m, nil
+	}
+	if len(att.Data) == 0 {
+		m.status = "attachment empty"
+		return m, nil
+	}
+	dir := os.Getenv("IRIDIUM_DOWNLOAD_DIR")
+	if dir == "" {
+		dir = filepath.Join(os.TempDir(), "iridium-downloads")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.status = err.Error()
+		return m, nil
+	}
+	name := att.Filename
+	if name == "" {
+		name = "attachment"
+	}
+	path := filepath.Join(dir, filepath.Base(name))
+	if err := os.WriteFile(path, att.Data, 0o644); err != nil {
+		m.status = err.Error()
+		return m, nil
+	}
+	m.status = "saved " + path
 	return m, nil
 }
 

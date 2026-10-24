@@ -68,6 +68,25 @@ func (g *Gmail) List(ctx context.Context, split Split) ([]Thread, error) {
 	return out, nil
 }
 
+type mimeBody struct {
+	Data         string `json:"data"`
+	AttachmentID string `json:"attachmentId"`
+	Size         int    `json:"size"`
+}
+
+type mimePart struct {
+	MimeType string     `json:"mimeType"`
+	Filename string     `json:"filename"`
+	Body     mimeBody   `json:"body"`
+	Parts    []mimePart `json:"parts"`
+}
+
+type extracted struct {
+	plain string
+	html  string
+	atts  []Attachment
+}
+
 func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads/"+url.PathEscape(id)+"?format=full")
 	if err != nil {
@@ -76,22 +95,18 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	var payload struct {
 		ID       string `json:"id"`
 		Messages []struct {
+			ID       string   `json:"id"`
 			Snippet  string   `json:"snippet"`
 			LabelIDs []string `json:"labelIds"`
 			Payload  struct {
-				Headers []struct {
+				MimeType string `json:"mimeType"`
+				Filename string `json:"filename"`
+				Headers  []struct {
 					Name  string `json:"name"`
 					Value string `json:"value"`
 				} `json:"headers"`
-				Body struct {
-					Data string `json:"data"`
-				} `json:"body"`
-				Parts []struct {
-					MimeType string `json:"mimeType"`
-					Body     struct {
-						Data string `json:"data"`
-					} `json:"body"`
-				} `json:"parts"`
+				Body  mimeBody   `json:"body"`
+				Parts []mimePart `json:"parts"`
 			} `json:"payload"`
 		} `json:"messages"`
 	}
@@ -114,14 +129,63 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 		Starred: hasLabel(first.LabelIDs, "STARRED"),
 	}
 	var b strings.Builder
+	th.Messages = make([]Message, 0, len(payload.Messages))
 	for _, m := range payload.Messages {
-		fmt.Fprintf(&b, "%s\n%s\n\n%s\n\n", header(m.Payload.Headers, "From"), header(m.Payload.Headers, "Date"), messageText(m.Payload.Body.Data, m.Payload.Parts))
+		root := mimePart{MimeType: m.Payload.MimeType, Filename: m.Payload.Filename, Body: m.Payload.Body, Parts: m.Payload.Parts}
+		e := extractRoot(root)
+		g.fillAttachments(ctx, m.ID, e.atts)
+		msg := Message{
+			ID:          m.ID,
+			From:        header(m.Payload.Headers, "From"),
+			To:          header(m.Payload.Headers, "To"),
+			Date:        header(m.Payload.Headers, "Date"),
+			Body:        e.plain,
+			HTML:        strings.TrimSpace(e.plain) == "" && e.html != "",
+			Attachments: e.atts,
+		}
+		if msg.HTML {
+			msg.Body = e.html
+		}
+		if strings.TrimSpace(msg.Body) == "" {
+			msg.Body = m.Snippet
+		}
+		msg = msg.Normalized()
+		th.Messages = append(th.Messages, msg)
+		text := messageText(m.Payload.MimeType, m.Payload.Body.Data, m.Payload.Parts)
+		if text == "" {
+			text = msg.Body
+		}
+		fmt.Fprintf(&b, "%s\n%s\n\n%s\n\n", msg.From, msg.Date, text)
 	}
 	th.Body = strings.TrimSpace(b.String())
 	if th.Body == "" {
 		th.Body = last.Snippet
 	}
 	return th, nil
+}
+
+func (g *Gmail) fillAttachments(ctx context.Context, messageID string, atts []Attachment) {
+	for i := range atts {
+		atts[i].MessageID = messageID
+		if len(atts[i].Data) > 0 || atts[i].AttachmentID == "" || messageID == "" {
+			continue
+		}
+		raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+url.PathEscape(messageID)+"/attachments/"+url.PathEscape(atts[i].AttachmentID))
+		if err != nil {
+			continue
+		}
+		var body struct {
+			Data string `json:"data"`
+			Size int    `json:"size"`
+		}
+		if json.Unmarshal(raw, &body) != nil {
+			continue
+		}
+		atts[i].Data = decodeB64Bytes(body.Data)
+		if atts[i].Size == 0 {
+			atts[i].Size = body.Size
+		}
+	}
 }
 
 func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
@@ -243,34 +307,82 @@ func hasLabel(ids []string, want string) bool {
 	return false
 }
 
-func messageText(body string, parts []struct {
-	MimeType string `json:"mimeType"`
-	Body     struct {
-		Data string `json:"data"`
-	} `json:"body"`
-}) string {
-	if body != "" {
-		if s := decodeB64(body); s != "" {
-			return s
+func messageText(mimeType, body string, parts []mimePart) string {
+	e := extractRoot(mimePart{MimeType: mimeType, Body: mimeBody{Data: body}, Parts: parts})
+	if strings.TrimSpace(e.plain) != "" {
+		return strings.TrimSpace(e.plain)
+	}
+	return htmlText(e.html)
+}
+
+func extractRoot(root mimePart) extracted {
+	var e extracted
+	root.collect(&e)
+	if e.plain == "" && e.html == "" && root.Body.Data != "" && len(root.Parts) == 0 {
+		s := decodeB64(root.Body.Data)
+		if strings.HasPrefix(strings.ToLower(root.MimeType), "text/html") {
+			e.html = s
+		} else {
+			e.plain = s
 		}
 	}
-	for _, p := range parts {
-		if strings.HasPrefix(p.MimeType, "text/plain") {
-			if s := decodeB64(p.Body.Data); s != "" {
-				return s
-			}
+	return e
+}
+
+func (p mimePart) collect(e *extracted) {
+	mt := strings.ToLower(strings.TrimSpace(p.MimeType))
+	if p.Filename != "" {
+		e.atts = append(e.atts, p.attachment())
+		return
+	}
+	if strings.HasPrefix(mt, "text/plain") {
+		if s := decodeB64(p.Body.Data); s != "" && e.plain == "" {
+			e.plain = s
+		}
+	} else if strings.HasPrefix(mt, "text/html") {
+		if s := decodeB64(p.Body.Data); s != "" && e.html == "" {
+			e.html = s
+		}
+	} else if p.Body.AttachmentID != "" && !strings.HasPrefix(mt, "multipart/") {
+		e.atts = append(e.atts, p.attachment())
+		return
+	}
+	for i := range p.Parts {
+		p.Parts[i].collect(e)
+	}
+}
+
+func (p mimePart) attachment() Attachment {
+	name := p.Filename
+	if name == "" {
+		name = "attachment"
+	}
+	att := Attachment{
+		Filename:     name,
+		MimeType:     p.MimeType,
+		Size:         p.Body.Size,
+		AttachmentID: p.Body.AttachmentID,
+	}
+	if p.Body.Data != "" {
+		att.Data = decodeB64Bytes(p.Body.Data)
+		if att.Size == 0 {
+			att.Size = len(att.Data)
 		}
 	}
-	return ""
+	return att
 }
 
 func decodeB64(s string) string {
+	return string(decodeB64Bytes(s))
+}
+
+func decodeB64Bytes(s string) []byte {
 	raw, err := base64.URLEncoding.DecodeString(s)
 	if err != nil {
 		raw, err = base64.RawURLEncoding.DecodeString(s)
 	}
 	if err != nil {
-		return ""
+		return nil
 	}
-	return string(raw)
+	return raw
 }

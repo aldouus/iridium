@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,15 @@ func TestSendReplyAll(t *testing.T) {
 func TestTruncateRunes(t *testing.T) {
 	if got := Truncate("one two three four", 8); got != "one two…" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestHTMLOnlyMessageReadable(t *testing.T) {
+	msg := Message{HTML: true, Body: "<p>Updated draft is the <b>noon</b> version.</p><p>Please review.</p>"}.Normalized()
+	if strings.Contains(msg.Body, "<") {
+		t.Fatalf("html left in %q", msg.Body)
+	}
+	if !strings.Contains(msg.Body, "noon version") || !strings.Contains(msg.Body, "Please review") {
+		t.Fatalf("%q", msg.Body)
 	}
 }
