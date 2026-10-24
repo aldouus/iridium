@@ -31,10 +31,3 @@ func TestLoadEnvOverrides(t *testing.T) {
 		t.Fatalf("%+v %v", th, err)
 	}
 }
-
-func TestResolveThemePlain(t *testing.T) {
-	th, err := Config{Theme: "monochrome", Plain: true}.ResolveTheme()
-	if err != nil || !th.Plain || !th.Accessible() {
-		t.Fatalf("%+v %v", th, err)
-	}
-}

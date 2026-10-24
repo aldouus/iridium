@@ -12,7 +12,6 @@ export IRIDIUM_VERIFY_SESSION="$session"
 printf '%s\n' "$session" >"$IRIDIUM_SESSION_FILE"
 
 # Isolated session: the binary is the pane process so it owns a real TTY + alt screen.
-# IRIDIUM_ARGS is appended after --demo (e.g. IRIDIUM_ARGS='--plain').
 cmd="exec '$IRIDIUM_BIN' --demo"
 if [[ -n "${IRIDIUM_ARGS:-}" ]]; then
   cmd+=" $IRIDIUM_ARGS"

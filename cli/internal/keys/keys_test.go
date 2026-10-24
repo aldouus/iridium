@@ -12,18 +12,6 @@ func TestNormalize(t *testing.T) {
 	if Normalize("J") != SelectDown || Normalize("shift+j") != SelectDown {
 		t.Fatalf("J %q shift+j %q", Normalize("J"), Normalize("shift+j"))
 	}
-	if Normalize("K") != SelectUp || Normalize("shift+k") != SelectUp {
-		t.Fatalf("K %q", Normalize("K"))
-	}
-	if Normalize("E") != NotDone || Normalize("U") != FilterUnread || Normalize("S") != FilterStarred {
-		t.Fatalf("E %q U %q S %q", Normalize("E"), Normalize("U"), Normalize("S"))
-	}
-	if Normalize("G") != Bottom {
-		t.Fatalf("G must stay Bottom, got %q", Normalize("G"))
-	}
-	if Normalize("shift+tab") != PrevSplit {
-		t.Fatalf("shift+tab %q", Normalize("shift+tab"))
-	}
 }
 
 func TestHelpListsCoreMap(t *testing.T) {

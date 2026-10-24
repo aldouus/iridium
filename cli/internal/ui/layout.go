@@ -14,10 +14,10 @@ import (
 const (
 	markCols = 5
 	colGap   = 2
+	skipESC  = 1
+	skipCSI  = 2
 )
 
-// listRow paints one inbox line: a fixed gutter of cursor/select/star/unread
-// marks, then sender / subject / snippet sized to exactly `width` cells.
 type listRow struct {
 	width    int
 	active   bool
@@ -147,29 +147,27 @@ func displaySender(from string) string {
 	return from
 }
 
-// cleanCells flattens whitespace and drops CSI / C0/C1 so a subject cannot
-// inject color or break --plain resets. Local to row/header rendering.
 func cleanCells(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
 	var b strings.Builder
-	skip := 0 // 1 = ESC, 2 = CSI
+	skip := 0
 	for _, r := range s {
 		switch skip {
-		case 1:
+		case skipESC:
 			if r == '[' {
-				skip = 2
+				skip = skipCSI
 				continue
 			}
 			skip = 0
 			continue
-		case 2:
+		case skipCSI:
 			if r >= 0x40 && r <= 0x7E {
 				skip = 0
 			}
 			continue
 		}
 		if r == 0x1b {
-			skip = 1
+			skip = skipESC
 			continue
 		}
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {

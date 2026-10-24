@@ -70,8 +70,6 @@ const (
 	SpaceUp    = "shift+space"
 )
 
-// shiftLetter maps a Bubble Tea v1 Shift+letter rune ("J") to the shift+letter
-// binding. The raw "shift+j" string is still accepted when a host sends it.
 var shiftLetter = map[string]string{
 	"E": NotDone,
 	"I": FilterImp,

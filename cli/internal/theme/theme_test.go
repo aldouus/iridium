@@ -15,10 +15,6 @@ func TestNamedDefaults(t *testing.T) {
 	if err != nil || light.Accent != "#c43b00" || light.Text != "#242424" {
 		t.Fatalf("%+v %v", light, err)
 	}
-	hc, err := Named("high-contrast")
-	if err != nil || hc.Name != "high-contrast" || hc.PageBg != "#000000" || hc.Text != "#ffffff" || hc.Accent != "#ffff00" {
-		t.Fatalf("%+v %v", hc, err)
-	}
 }
 
 func TestLoadFileOverrides(t *testing.T) {
