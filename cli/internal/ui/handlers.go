@@ -73,7 +73,7 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
-		if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
+		if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
 			m.searchQ += string(msg.Runes)
 		}
 		return m, nil
