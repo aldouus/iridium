@@ -6,7 +6,7 @@ Drive these with the scripts in `../scripts/`. Stable strings are taken from `cl
 | --- | --- | --- |
 | [Sign in](sign-in.md) | `Sign in to read your mail.` | `Enter` or `a` |
 | [Inbox](inbox.md) | `Important` + `Ada Lovelace` | `j` `k` `Tab` `e` |
-| [Thread](thread.md) | `Notes from Tuesday` | `Enter` `o` `n` `p` `a` `Escape` |
+| [Thread](thread.md) | `Notes from Tuesday` | `Enter` `j` `k` `ctrl+d/u` `a` `Escape` |
 | [Help + command](help-command.md) | `shortcuts` / `command` | `?` `ctrl+k` `Escape` |
 | [Compose / reply](compose.md) | `Reply all` | `Enter` (in thread) `Escape` |
 

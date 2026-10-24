@@ -108,7 +108,7 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 func (m Model) handleGo(k string) (tea.Model, tea.Cmd) {
 	m.gChord = false
 	if k == "g" && m.screen == screenThread {
-		m.vp.GotoTop()
+		m.tview.selectFirst()
 		return m, nil
 	}
 	dest := map[string]mail.Split{
@@ -233,6 +233,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	if k != "a" {
 		m.status = ""
 	}
+	m.tview.SetSize(m.width, max(3, m.height-3))
 	switch k {
 	case keys.Back:
 		m.screen = screenList
@@ -278,37 +279,23 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		m.gChord = true
 		return m, nil
 	case "G":
-		m.vp.GotoBottom()
-	case keys.SpaceDown:
-		m.vp.ScrollDown(m.vp.Height)
-	case keys.SpaceUp:
-		m.vp.ScrollUp(m.vp.Height)
-	case keys.PageDown:
-		m.vp.ScrollDown(m.vp.Height)
-	case keys.PageUp:
-		m.vp.ScrollUp(m.vp.Height)
+		m.tview.selectLast()
+	case keys.SpaceDown, keys.PageDown, "pgdown":
+		m.tview.scrollInner(max(1, m.tview.height))
+	case keys.SpaceUp, keys.PageUp, "pgup":
+		m.tview.scrollInner(-max(1, m.tview.height))
 	case keys.HalfDown:
-		m.vp.ScrollDown(m.vp.Height / 2)
+		m.tview.scrollInner(max(1, m.tview.height/2))
 	case keys.HalfUp:
-		m.vp.ScrollUp(m.vp.Height / 2)
+		m.tview.scrollInner(-max(1, m.tview.height/2))
 	case keys.ScrollDown, "down":
-		m.vp.LineDown(1)
+		m.tview.next()
 	case keys.ScrollUp, "up":
-		m.vp.LineUp(1)
+		m.tview.prev()
 	case keys.NextMsg:
-		if m.tview.next() {
-			m.refreshThread()
-		}
+		m.tview.next()
 	case keys.PrevMsg:
-		if m.tview.prev() {
-			m.refreshThread()
-		}
-	case keys.Expand:
-		m.tview.toggle()
-		m.refreshThread()
-	case keys.ExpandAll, "O":
-		m.tview.toggleAll()
-		m.refreshThread()
+		m.tview.prev()
 	case "a":
 		return m.saveFocusAttachment()
 	}
@@ -441,7 +428,7 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 	body := m.compose.Value()
 	th := m.thread
-	to, cc := mail.Recipients(th, m.replyAll)
+	to, cc := m.replyAddresses()
 	if m.forward {
 		to = ""
 	}
@@ -476,9 +463,16 @@ func (m *Model) openCompose(replyAll, forward bool) {
 	m.screen = screenCompose
 	m.replyAll = replyAll
 	m.forward = forward
-	if forward {
-		m.compose.SetValue("\n\n----------\n" + m.thread.Body)
-	} else {
+	switch {
+	case forward:
+		body := m.thread.Body
+		if msg := m.tview.selected(); msg.Body != "" {
+			body = msg.Body
+		}
+		m.compose.SetValue("\n\n----------\n" + body)
+	case m.thread.ID != "" && len(m.tview.msgs) > 0:
+		m.compose.SetValue(m.tview.quoteSelected())
+	default:
 		m.compose.SetValue("")
 	}
 	m.compose.Focus()

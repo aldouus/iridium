@@ -111,18 +111,26 @@ func TestThreadEnterReplyAllAndDone(t *testing.T) {
 func TestVimScrollKeys(t *testing.T) {
 	m := testModel()
 	m.screen = screenThread
-	m.thread = mail.Thread{Body: strings.Repeat("line\n", 40)}
-	m.vp.Width, m.vp.Height = 40, 5
-	m.vp.SetContent(m.thread.Body)
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	m.width, m.height = 80, 24
+	m.thread = mail.Thread{Subject: "Notes", Sender: "Ada", Messages: []mail.Message{
+		{From: "Ada", Date: "Oct 21", Body: "one"},
+		{From: "You", Date: "Oct 21", Body: "two"},
+		{From: "Ada", Date: "Oct 21", Body: "three"},
+	}}
+	m.tview = newThreadView(m.thread)
+	m.tview.SetSize(80, 21)
+	if m.tview.sel != 2 {
+		t.Fatalf("sel %d", m.tview.sel)
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
 	m = next.(Model)
-	if m.vp.YOffset == 0 {
-		t.Fatal("j should scroll down")
+	if m.tview.sel != 1 {
+		t.Fatal("k should select the previous card")
 	}
 	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
 	m = next.(Model)
-	if m.vp.YOffset == 0 {
-		t.Fatal("G should jump to bottom")
+	if m.tview.sel != 2 {
+		t.Fatal("G should jump to the last card")
 	}
 }
 

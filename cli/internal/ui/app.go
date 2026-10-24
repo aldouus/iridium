@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
-	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
 	"iridium/internal/config"
@@ -48,7 +47,6 @@ type Model struct {
 	cursor   int
 	thread   mail.Thread
 	tview    threadView
-	vp       viewport.Model
 	compose  textarea.Model
 	status   string
 	err      string
@@ -76,7 +74,6 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 		styles:   th.Styles(),
 		store:    store,
 		split:    mail.Important,
-		vp:       viewport.New(80, 20),
 		compose:  ta,
 		selected: map[string]bool{},
 	}
@@ -254,13 +251,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width = max(20, msg.Width)
-		m.vp.Height = max(5, msg.Height-3)
+		m.tview.SetSize(m.width, max(3, m.height-3))
 		m.compose.SetWidth(max(20, msg.Width-4))
 		m.compose.SetHeight(max(6, msg.Height/3))
-		if m.screen == screenThread {
-			m.refreshThread()
-		}
 		return m, nil
 	case listMsg:
 		if msg.err != nil {
@@ -280,9 +273,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.status = ""
 		m.thread = msg.thread
-		m.tview = newThreadView(msg.thread, m.styles)
-		m.vp.GotoTop()
-		m.refreshThread()
+		m.tview = newThreadView(msg.thread)
+		m.tview.SetSize(m.width, max(3, m.height-3))
 		m.screen = screenThread
 		return m, nil
 	case authMsg:
@@ -303,11 +295,6 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	}
-	if m.screen == screenThread && m.overlay == overlayNone {
-		var cmd tea.Cmd
-		m.vp, cmd = m.vp.Update(msg)
-		return m, cmd
-	}
 	if m.screen == screenCompose && m.overlay == overlayNone {
 		var cmd tea.Cmd
 		m.compose, cmd = m.compose.Update(msg)
@@ -316,23 +303,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) refreshThread() {
-	width := m.vp.Width
-	if width < 20 {
-		width = max(20, m.width)
+func (m Model) replyAddresses() (to, cc string) {
+	if len(m.tview.msgs) > 0 {
+		return m.tview.replyAddresses(m.replyAll)
 	}
-	m.vp.SetContent(m.tview.Render(width))
-	header := m.tview.focusLine()
-	body := m.tview.focusBodyLine()
-	top := m.vp.YOffset
-	bot := top + m.vp.Height
-	if header < top || header >= bot {
-		m.vp.SetYOffset(header)
-		return
-	}
-	if m.tview.focusedOpen() && body >= bot {
-		m.vp.SetYOffset(header)
-	}
+	return mail.Recipients(m.thread, m.replyAll)
 }
 
 func Run(cfg config.Config) error {

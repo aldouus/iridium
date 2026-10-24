@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -91,13 +92,24 @@ func (m Model) viewList() string {
 
 func (m Model) viewThread() string {
 	s := mail.Sanitizer{}
-	head := m.styles.Title.Render(s.String(m.thread.Subject)) + "\n" + m.styles.Muted.Render(s.String(m.thread.Sender))
-	m.vp.Height = max(3, m.height-3)
-	foot := m.styles.Help.Render("j/k  n/p  o expand  a save  enter reply-all  e done  esc")
-	if m.status != "" {
-		foot = m.styles.Help.Render(s.String(m.status))
+	v := m.tview
+	v.SetSize(m.width, max(3, m.height-3))
+	ctx := s.String(m.thread.Sender)
+	if n := len(v.msgs); n > 0 {
+		ctx += "  ·  " + strconv.Itoa(n)
+		if n == 1 {
+			ctx += " message"
+		} else {
+			ctx += " messages"
+		}
 	}
-	return head + "\n" + m.vp.View() + "\n" + foot
+	head := v.headerLines(s.String(m.thread.Subject), ctx)
+	ink := termInk{}
+	foot := ink.faint("j/k  cards    ctrl+d/u  scroll    enter  reply-all    e  done    esc")
+	if m.status != "" {
+		foot = ink.faint(s.String(m.status))
+	}
+	return head + "\n" + v.View() + "\n" + foot
 }
 
 func (m Model) viewCompose() string {
@@ -109,7 +121,7 @@ func (m Model) viewCompose() string {
 	} else if m.thread.ID != "" {
 		title = "Reply"
 	}
-	to, cc := mail.Recipients(m.thread, m.replyAll)
+	to, cc := m.replyAddresses()
 	meta := m.styles.Muted.Render("To  " + to)
 	if cc != "" {
 		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)

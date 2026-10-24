@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- Thread `Enter` → `Reply all` with `To  <sender>, <to>`
+- Thread `Enter` → `Reply all` on the selected card: owner dropped, recipients deduped, body quotes that message
 - Thread `r` → `Reply`; `f` → `Forward` (body prefixed with `----------`)
 - List `c` → `New message` (empty recipients — there is no To/Subject editor)
 - Footer: `ctrl+enter send  esc`
@@ -20,7 +20,7 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Enter            # list
 "$SCRIPTS/send.sh" Enter            # thread
 "$SCRIPTS/send.sh" Enter            # reply-all
-"$SCRIPTS/snap.sh" reply-all        # Reply all, To  Ada Lovelace, you@local
+"$SCRIPTS/snap.sh" reply-all        # Reply all, To  Ada Lovelace, quoted selected card
 "$SCRIPTS/send.sh" Escape           # discard
 ```
 
