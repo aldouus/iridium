@@ -6,3 +6,7 @@
 *.db-shm
 mail.db
 .agents/
+
+# verify-iridium pane captures (never commit)
+.iridium-evidence/
+**/verify-iridium/snaps/
