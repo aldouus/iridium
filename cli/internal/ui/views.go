@@ -24,7 +24,9 @@ func (m Model) View() string {
 	}
 	switch m.overlay {
 	case overlayHelp:
-		return overlayBox(m.styles.Title.Render("shortcuts")+"\n"+m.styles.Text.Render(keys.Cheatsheet), body, m.width, m.height)
+		return overlayBox(m.viewHelp(), body, m.width, m.height)
+	case overlayUnsub:
+		return overlayBox(m.viewUnsub(), body, m.width, m.height)
 	case overlayCommand:
 		return overlayBox(m.viewCommand(), body, m.width, m.height)
 	case overlaySearch:
@@ -114,15 +116,46 @@ func (m Model) viewCompose() string {
 	headers := m.headerLine("To", m.composeTo, m.composeFocus == focusTo) + "\n" +
 		m.headerLine("Cc", m.composeCc, m.composeFocus == focusCc) + "\n" +
 		m.headerLine("Subject", m.composeSubj, m.composeFocus == focusSubject)
-	return m.styles.Title.Render(title) + "\n" + headers + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter / ctrl+s send  tab fields  esc")
+	foot := "ctrl+enter / alt+enter / ctrl+s send  tab fields  esc"
+	if m.status != "" {
+		foot = m.status
+	}
+	return m.styles.Title.Render(title) + "\n" + headers + "\n" + m.compose.View() + "\n" + m.styles.Help.Render(foot)
 }
 
 func (m Model) headerLine(name, value string, focus bool) string {
 	line := name + "  " + value
 	if focus {
-		return m.styles.Accent.Render(line)
+		return m.styles.Accent.Render(line + "█")
 	}
 	return m.styles.Muted.Render(line)
+}
+
+func (m Model) viewHelp() string {
+	lines := strings.Split(strings.TrimRight(keys.Cheatsheet, "\n"), "\n")
+	inner := max(6, m.height-12)
+	if inner > len(lines) {
+		inner = len(lines)
+	}
+	off := m.helpOff
+	if off < 0 {
+		off = 0
+	}
+	if off > len(lines)-inner {
+		off = max(0, len(lines)-inner)
+	}
+	shown := strings.Join(lines[off:off+inner], "\n")
+	return m.styles.Title.Render("shortcuts") + "\n" + m.styles.Text.Render(shown) + "\n" + m.styles.Help.Render("j/k scroll")
+}
+
+func (m Model) viewUnsub() string {
+	host := m.unsub.Host()
+	if host == "" {
+		host = "(unknown host)"
+	}
+	return m.styles.Title.Render("unsubscribe") + "\n" +
+		m.styles.Accent.Render(host) + "\n" +
+		m.styles.Help.Render("enter confirm  esc cancel")
 }
 
 func (m Model) viewRemind() string {

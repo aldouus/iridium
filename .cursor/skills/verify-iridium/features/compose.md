@@ -5,7 +5,8 @@
 - Thread `Enter` or list `shift+r` → `Reply all` with editable `To` / `Cc` / `Subject`
 - Thread `r` → `Reply`; `f` → `Forward` (body prefixed with `----------`)
 - List `c` → `New message` with empty `To` / `Cc` / `Subject` (header editor, `tab` cycles)
-- Footer: `ctrl+enter / ctrl+s send  tab fields  esc`
+- Footer: `ctrl+enter / alt+enter / ctrl+s send  tab fields  esc` (or `need a recipient`)
+- Focused To/Cc/Subject shows a block cursor after the value
 - Demo `Send` appends a `sent-*` thread and records `store.Last`; `z` undoes in demo only
 
 ## How to get to it (user POV)
@@ -40,7 +41,7 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Escape           # discard
 ```
 
-`ctrl+s` is the reliable send from tmux. `ctrl+enter` is still bound (`send.sh C-Enter`) when the terminal delivers it.
+`ctrl+s` and `alt+enter` (`send.sh C-s` / `send.sh M-Enter`) are the reliable send keys from tmux. `ctrl+enter` is still bound. Empty To+Cc stays on the compose screen with `need a recipient`.
 
 ## Gotchas
 

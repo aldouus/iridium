@@ -21,7 +21,7 @@ func Demo() *Memory {
 		{ID: "2", Sender: "Grace Hopper", To: "you@local", Subject: "Compiler flag", Snippet: "The new pass lands cleanly on the sample set.", Body: "Grace Hopper\nCompiler flag\n\nThe new pass lands cleanly on the sample set.\nShip it after one more night of fuzzing.", Unread: true, Starred: true, Split: Important, Labels: []string{"compiler"}},
 		{ID: "3", Sender: "Alan Kay", To: "you@local", Subject: "The inbox as a medium", Snippet: "A list should feel like turning a page, not waiting.", Body: "Alan Kay\nThe inbox as a medium\n\nA list should feel like turning a page, not waiting.\nLocal first. Network later.", Split: Important},
 		{ID: "4", Sender: "Store", To: "you@local", Subject: "Your receipt", Snippet: "Thanks for your order #1842.", Body: "Store\nYour receipt\n\nThanks for your order #1842.\nIt ships tomorrow.", Split: Other},
-		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://news.local/leave>"},
+		{ID: "5", Sender: "News", To: "you@local", Subject: "Weekly brief", Snippet: "Five things that happened while you were in the thread.", Body: "News\nWeekly brief\n\nFive things that happened while you were in the thread.", Unread: true, Split: Other, ListUnsub: "<https://news.local/leave>", ListUnsubPost: "List-Unsubscribe=One-Click"},
 	}}
 }
 
@@ -102,6 +102,8 @@ func (m *Memory) Modify(_ context.Context, id string, act Action) error {
 	return fmt.Errorf("not found")
 }
 
+func (m *Memory) Owner() string { return "you@local" }
+
 func (m *Memory) Send(_ context.Context, req SendReq) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -147,13 +149,13 @@ func (t *Thread) apply(act Action) error {
 	case ActMute:
 		t.Muted = true
 	case ActRemind:
-		until := time.Now().Add(3 * time.Hour)
-		if arg := act.Arg(); arg != "" {
-			parsed, err := time.Parse(time.RFC3339, arg)
-			if err != nil {
-				return err
-			}
-			until = parsed
+		arg := act.Arg()
+		if arg == "" {
+			return fmt.Errorf("need a time")
+		}
+		until, err := time.Parse(time.RFC3339, arg)
+		if err != nil {
+			return fmt.Errorf("bad remind time")
 		}
 		t.Remind = until
 	case ActLabel:
@@ -161,19 +163,12 @@ func (t *Thread) apply(act Action) error {
 		if name == "" {
 			return fmt.Errorf("need a label")
 		}
+		if d := LookupDest(name); d.Kind != DestLabel {
+			return fmt.Errorf("reserved name")
+		}
 		t.AddLabel(name)
 	case ActMove:
-		name := strings.TrimSpace(act.Arg())
-		if name == "" {
-			return fmt.Errorf("need a destination")
-		}
-		if sp, ok := LookupSplit(name); ok {
-			t.moveTo(sp)
-			break
-		}
-		t.AddLabel(name)
-		t.Done = true
-		t.Unread = false
+		return LookupDest(act.Arg()).Apply(t)
 	case ActRemoveLabel:
 		if act.Arg() != "*" && act.Arg() != "" && !t.HasLabel(act.Arg()) && len(t.Labels) == 0 {
 			return fmt.Errorf("no labels")
@@ -183,43 +178,22 @@ func (t *Thread) apply(act Action) error {
 				return fmt.Errorf("no labels")
 			}
 		}
+		if act.Arg() != "*" && act.Arg() != "" && !t.HasLabel(act.Arg()) {
+			return fmt.Errorf("no labels")
+		}
 		t.DropLabel(act.Arg())
 	case ActUnsub:
-		if t.ListUnsub == "" {
+		u := ParseUnsub(t.ListUnsub, t.ListUnsubPost)
+		if u.Empty() {
 			return fmt.Errorf("no unsubscribe")
 		}
-		t.Muted = true
+		if _, err := u.SafePOST(); err != nil && !u.MailToOnly() {
+			return err
+		}
 		t.Done = true
 		t.Unread = false
 	}
 	return nil
-}
-
-func (t *Thread) moveTo(sp Split) {
-	switch sp {
-	case TrashBox:
-		t.Trash = true
-	case SpamBox:
-		t.Spam = true
-	case Done:
-		t.Done = true
-		t.Unread = false
-	case Muted:
-		t.Muted = true
-	case Starred:
-		t.Starred = true
-	case Drafts:
-		t.Draft = true
-	case Sent:
-		t.SentBox = true
-	case Important, Other:
-		t.Split = sp
-		t.Done = false
-		t.Trash = false
-		t.Spam = false
-		t.Draft = false
-		t.SentBox = false
-	}
 }
 
 func (m *Memory) Undo(_ context.Context) error {

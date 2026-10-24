@@ -21,11 +21,11 @@ mute             shift+m
 unsubscribe      ctrl+u (list)
 label            l
 remove label     y
-remove + next    [
-remove + prev    ]
+remove + next    [  (moves cursor)
+remove + prev    ]  (moves cursor)
 remove all       shift+y
 move             v
-compose          c
+compose          c (list new / thread reply)
 select           x
 select down/up   shift+j / shift+k
 select all       ctrl+a
@@ -48,6 +48,6 @@ filter starred   shift+s
 filter important shift+i
 scroll           j k  ctrl+d/u  ctrl+f/b  g G  space
 quit             ctrl+c
-send             ctrl+enter / ctrl+s
+send             ctrl+enter / alt+enter / ctrl+s
 send + done      ctrl+shift+enter
 `

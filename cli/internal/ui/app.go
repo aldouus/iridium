@@ -32,6 +32,7 @@ const (
 	overlaySearch
 	overlayPrompt
 	overlayRemind
+	overlayUnsub
 )
 
 type composeFocus int
@@ -76,6 +77,9 @@ type Model struct {
 	composeCc    string
 	composeSubj  string
 	remindIdx    int
+	helpOff      int
+	unsub        mail.Unsub
+	unsubID      string
 	lastID       string
 	lastAct      mail.Action
 }
@@ -122,7 +126,11 @@ type authMsg struct {
 	err   error
 }
 
-type statusMsg string
+type statusMsg struct {
+	text string
+	ok   bool
+	move int
+}
 
 func (m Model) loadList() tea.Msg {
 	if m.store == nil {
@@ -159,19 +167,27 @@ func (m Model) doAuth() tea.Cmd {
 }
 
 func (m Model) modify(act mail.Action) tea.Cmd {
+	return m.modifyMove(act, 0)
+}
+
+func (m Model) modifyMove(act mail.Action, move int) tea.Cmd {
 	ids := m.targetIDs()
 	if len(ids) == 0 {
 		return nil
 	}
+	timeout := 15 * time.Second
+	if act.Kind() == mail.ActUnsub {
+		timeout = 60 * time.Second
+	}
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		for _, id := range ids {
 			if err := m.store.Modify(ctx, id, act); err != nil {
-				return statusMsg(err.Error())
+				return statusMsg{text: err.Error()}
 			}
 		}
-		return statusMsg(act.Status())
+		return statusMsg{text: act.Status(), ok: true, move: move}
 	}
 }
 
@@ -180,19 +196,19 @@ func (m Model) undoCmd() tea.Cmd {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := m.store.Undo(ctx); err == nil {
-			return statusMsg("undo")
+			return statusMsg{text: "undo", ok: true}
 		}
 		if m.lastID == "" {
-			return statusMsg("nothing to undo")
+			return statusMsg{text: "nothing to undo"}
 		}
 		inv := inverse(m.lastAct)
 		if inv == "" {
-			return statusMsg("nothing to undo")
+			return statusMsg{text: "nothing to undo"}
 		}
 		if err := m.store.Modify(ctx, m.lastID, inv); err != nil {
-			return statusMsg(err.Error())
+			return statusMsg{text: err.Error()}
 		}
-		return statusMsg("undo")
+		return statusMsg{text: "undo", ok: true}
 	}
 }
 
@@ -304,7 +320,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.screen = screenList
 		return m, m.loadList
 	case statusMsg:
-		m.status = string(msg)
+		m.status = msg.text
+		if msg.ok && msg.move > 0 && m.cursor < len(m.visible())-1 {
+			m.cursor++
+		}
+		if msg.ok && msg.move < 0 && m.cursor > 0 {
+			m.cursor--
+		}
 		if m.screen != screenCompose {
 			return m, m.loadList
 		}

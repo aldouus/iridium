@@ -31,7 +31,7 @@ func commandItems() []cmdItem {
 		{"trash", "#", "delete", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActTrash) }},
 		{"spam", "!", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActSpam) }},
 		{"mute", "shift+m", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActMute) }},
-		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUnsub) }},
+		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { return m.openUnsub() }},
 		{"label", "l", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("label") }},
 		{"move", "v", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("move") }},
 		{"reply all", "shift+r", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.openReplyAll() }},

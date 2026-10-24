@@ -106,7 +106,7 @@ func TestThreadEnterReplyAllAndDone(t *testing.T) {
 	if !strings.Contains(m.View(), "Reply all") {
 		t.Fatalf("title:\n%s", m.View())
 	}
-	if !strings.Contains(m.View(), "To") || !strings.Contains(m.View(), "Subject") || !strings.Contains(m.View(), "ctrl+s") {
+	if !strings.Contains(m.View(), "To") || !strings.Contains(m.View(), "Subject") || !strings.Contains(m.View(), "alt+enter") {
 		t.Fatalf("headers:\n%s", m.View())
 	}
 }
@@ -223,6 +223,7 @@ func TestComposeSendsReplyAll(t *testing.T) {
 	m.replyAll = true
 	m.thread = mail.Thread{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes"}
 	m.compose.SetValue("looks good")
+	m.composeTo = "Ada Lovelace"
 	next, cmd := m.handleCompose(tea.KeyMsg{}, "ctrl+enter")
 	m = next.(Model)
 	if cmd == nil {

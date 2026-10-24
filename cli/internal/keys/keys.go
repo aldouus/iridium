@@ -57,6 +57,7 @@ const (
 	Quit          = "ctrl+c"
 	Send          = "ctrl+enter"
 	SendAlt       = "ctrl+s"
+	SendAltEnter  = "alt+enter"
 	SendDone      = "ctrl+shift+enter"
 
 	ScrollDown = "j"
@@ -85,6 +86,8 @@ func Normalize(s string) string {
 		return ReplyAllKey
 	case "ctrl+s":
 		return SendAlt
+	case "alt+enter":
+		return SendAltEnter
 	default:
 		return s
 	}

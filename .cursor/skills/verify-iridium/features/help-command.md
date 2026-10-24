@@ -29,5 +29,5 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 
 - Quote `?` for the shell: `send.sh '?'`.
 - Help is a bordered overlay centered over the last screen; `capture-pane` still sees `shortcuts`.
-- The cheatsheet is taller than the overlay `MaxHeight`; some rows may be clipped. Assert on strings near the top (`command`, `search`, `reply all`).
+- Help scrolls with `j`/`k` (`j/k scroll` in the overlay). Top: `command` / `reply all`. Bottom: `send` / `alt+enter`.
 - `ctrl+k` is `send.sh C-k`. Do not send a literal `k` after `ctrl`.

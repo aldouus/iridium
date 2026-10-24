@@ -16,12 +16,18 @@ type Gmail struct {
 	Token  string
 	HTTP   *http.Client
 	splitQ map[Split]string
+	snooze *SnoozeFile
+	me     *Profile
+	labels map[string]string
 }
 
 func NewGmail(token string) *Gmail {
 	return &Gmail{
-		Token: token,
-		HTTP:  &http.Client{Timeout: 20 * time.Second},
+		Token:  token,
+		HTTP:   &http.Client{Timeout: 20 * time.Second},
+		snooze: NewSnoozeFile(""),
+		me:     NewProfile(""),
+		labels: map[string]string{},
 		splitQ: map[Split]string{
 			Important: "in:inbox -category:promotions -category:social -category:updates -category:forums",
 			Other:     "in:inbox (category:promotions OR category:social OR category:updates OR category:forums)",
@@ -38,7 +44,16 @@ func NewGmail(token string) *Gmail {
 	}
 }
 
+func (g *Gmail) Owner() string {
+	if g.me != nil {
+		return g.me.Email
+	}
+	return ""
+}
+
 func (g *Gmail) List(ctx context.Context, split Split) ([]Thread, error) {
+	_ = g.wakeDue(ctx)
+	_ = g.ensureProfile(ctx)
 	q := g.splitQ[split]
 	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads?"+url.Values{
 		"q":          {q},
@@ -104,14 +119,35 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	first := payload.Messages[0]
 	last := payload.Messages[len(payload.Messages)-1]
 	th := Thread{
-		ID:      payload.ID,
-		Sender:  header(first.Payload.Headers, "From"),
-		To:      header(first.Payload.Headers, "To"),
-		Cc:      header(first.Payload.Headers, "Cc"),
-		Subject: header(first.Payload.Headers, "Subject"),
-		Snippet: first.Snippet,
-		Unread:  hasLabel(first.LabelIDs, "UNREAD"),
-		Starred: hasLabel(first.LabelIDs, "STARRED"),
+		ID:            payload.ID,
+		Sender:        header(last.Payload.Headers, "From"),
+		To:            header(last.Payload.Headers, "To"),
+		Cc:            header(last.Payload.Headers, "Cc"),
+		Subject:       header(last.Payload.Headers, "Subject"),
+		Snippet:       first.Snippet,
+		Unread:        hasLabel(first.LabelIDs, "UNREAD"),
+		Starred:       hasLabel(first.LabelIDs, "STARRED"),
+		MessageID:     header(last.Payload.Headers, "Message-ID"),
+		References:    header(last.Payload.Headers, "References"),
+		ListUnsub:     header(last.Payload.Headers, "List-Unsubscribe"),
+		ListUnsubPost: header(last.Payload.Headers, "List-Unsubscribe-Post"),
+	}
+	if th.Subject == "" {
+		th.Subject = header(first.Payload.Headers, "Subject")
+	}
+	if th.ListUnsub == "" {
+		th.ListUnsub = header(first.Payload.Headers, "List-Unsubscribe")
+		th.ListUnsubPost = header(first.Payload.Headers, "List-Unsubscribe-Post")
+	}
+	var lids []string
+	for _, msg := range payload.Messages {
+		lids = append(lids, msg.LabelIDs...)
+	}
+	th.Labels = g.userLabelNames(ctx, lids)
+	if g.snooze != nil {
+		if at, ok := g.snooze.Until(id); ok {
+			th.Remind = at
+		}
 	}
 	var b strings.Builder
 	for _, m := range payload.Messages {
@@ -189,6 +225,9 @@ func (g *Gmail) postModify(ctx context.Context, id string, add, remove []string)
 }
 
 func (g *Gmail) labelThread(ctx context.Context, id, name string) error {
+	if d := LookupDest(name); d.Kind != DestLabel {
+		return fmt.Errorf("reserved name")
+	}
 	lid, err := g.resolveLabel(ctx, name)
 	if err != nil {
 		return err
@@ -197,27 +236,41 @@ func (g *Gmail) labelThread(ctx context.Context, id, name string) error {
 }
 
 func (g *Gmail) moveThread(ctx context.Context, id, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return fmt.Errorf("need a destination")
-	}
-	switch strings.ToLower(name) {
-	case "other":
-		return g.postModify(ctx, id, []string{"CATEGORY_PROMOTIONS"}, []string{"IMPORTANT"})
-	case "important", "inbox":
-		return g.postModify(ctx, id, []string{"INBOX", "IMPORTANT"}, []string{"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"})
-	case "done":
-		return g.postModify(ctx, id, nil, []string{"INBOX", "UNREAD"})
-	case "trash":
-		return g.postModify(ctx, id, []string{"TRASH"}, []string{"INBOX"})
-	case "spam":
-		return g.postModify(ctx, id, []string{"SPAM"}, []string{"INBOX"})
+	d := LookupDest(name)
+	switch d.Kind {
+	case DestReject, DestRemind:
+		return fmt.Errorf("%s", d.Error())
+	case DestStar:
+		return g.postModify(ctx, id, []string{"STARRED"}, nil)
+	case DestSplit:
+		return g.moveSplit(ctx, id, d.Split)
 	default:
-		lid, err := g.resolveLabel(ctx, name)
+		lid, err := g.resolveLabel(ctx, d.Name)
 		if err != nil {
 			return err
 		}
 		return g.postModify(ctx, id, []string{lid}, []string{"INBOX"})
+	}
+}
+
+func (g *Gmail) moveSplit(ctx context.Context, id string, sp Split) error {
+	switch sp {
+	case Other:
+		return g.postModify(ctx, id, []string{"CATEGORY_PROMOTIONS"}, []string{"IMPORTANT"})
+	case Important:
+		return g.postModify(ctx, id, []string{"INBOX", "IMPORTANT"}, []string{"CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"})
+	case Done:
+		return g.postModify(ctx, id, nil, []string{"INBOX", "UNREAD"})
+	case TrashBox:
+		return g.postModify(ctx, id, []string{"TRASH"}, []string{"INBOX"})
+	case SpamBox:
+		return g.postModify(ctx, id, []string{"SPAM"}, []string{"INBOX"})
+	case Drafts:
+		return g.postModify(ctx, id, []string{"DRAFT"}, nil)
+	case Sent:
+		return g.postModify(ctx, id, []string{"SENT"}, nil)
+	default:
+		return fmt.Errorf("cannot move to %s", sp)
 	}
 }
 
@@ -235,7 +288,7 @@ func (g *Gmail) removeThreadLabels(ctx context.Context, id, name string) error {
 	case name == "":
 		return g.postModify(ctx, id, nil, []string{ids[len(ids)-1]})
 	default:
-		lid, err := g.resolveLabel(ctx, name)
+		lid, err := g.findLabel(ctx, name)
 		if err != nil {
 			return err
 		}
@@ -244,21 +297,20 @@ func (g *Gmail) removeThreadLabels(ctx context.Context, id, name string) error {
 }
 
 func (g *Gmail) remindThread(ctx context.Context, id, when string) error {
+	at, err := time.Parse(time.RFC3339, when)
+	if err != nil {
+		return fmt.Errorf("bad remind time")
+	}
 	snoozed, err := g.resolveLabel(ctx, "snoozed")
 	if err != nil {
 		return err
 	}
-	add := []string{snoozed}
-	if when != "" {
-		if t, err := time.Parse(time.RFC3339, when); err == nil {
-			lid, err := g.resolveLabel(ctx, "remind-"+t.UTC().Format("20060102-1504"))
-			if err != nil {
-				return err
-			}
-			add = append(add, lid)
+	if g.snooze != nil {
+		if err := g.snooze.Set(id, at); err != nil {
+			return err
 		}
 	}
-	return g.postModify(ctx, id, add, []string{"INBOX"})
+	return g.postModify(ctx, id, []string{snoozed}, []string{"INBOX"})
 }
 
 func (g *Gmail) unsubscribe(ctx context.Context, id string) error {
@@ -299,37 +351,43 @@ func (g *Gmail) unsubscribe(ctx context.Context, id string) error {
 }
 
 func (g *Gmail) hitUnsub(ctx context.Context, u Unsub) error {
-	if u.HTTP != "" {
-		method := http.MethodGet
-		var body io.Reader
-		if u.OneClick {
-			method = http.MethodPost
-			body = strings.NewReader("List-Unsubscribe=One-Click")
-		}
-		req, err := http.NewRequestWithContext(ctx, method, u.HTTP, body)
-		if err != nil {
-			return err
-		}
-		if u.OneClick {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		}
-		res, err := g.HTTP.Do(req)
-		if err != nil {
-			return err
-		}
-		defer res.Body.Close()
-		if res.StatusCode >= 400 {
-			return fmt.Errorf("unsubscribe: %s", res.Status)
-		}
-		return nil
+	rawURL, err := u.SafePOST()
+	if err != nil {
+		return err
 	}
-	if u.MailTo == "" {
-		return fmt.Errorf("no unsubscribe")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, strings.NewReader("List-Unsubscribe=One-Click"))
+	if err != nil {
+		return err
 	}
-	return g.Send(ctx, SendReq{To: u.MailTo, Subject: "unsubscribe"})
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	res, err := g.unsubClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return fmt.Errorf("unsubscribe: %s", res.Status)
+	}
+	return nil
+}
+
+func (g *Gmail) unsubClient() *http.Client {
+	c := *g.HTTP
+	c.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return fmt.Errorf("unsubscribe: redirect refused")
+	}
+	return &c
 }
 
 func (g *Gmail) resolveLabel(ctx context.Context, name string) (string, error) {
+	id, err := g.findLabel(ctx, name)
+	if err == nil {
+		return id, nil
+	}
+	return g.createLabel(ctx, name)
+}
+
+func (g *Gmail) findLabel(ctx context.Context, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("need a label")
@@ -337,25 +395,15 @@ func (g *Gmail) resolveLabel(ctx context.Context, name string) (string, error) {
 	if id, ok := systemLabelID(name); ok {
 		return id, nil
 	}
-	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/labels")
-	if err != nil {
+	if err := g.ensureLabels(ctx); err != nil {
 		return "", err
 	}
-	var payload struct {
-		Labels []struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"labels"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return "", err
-	}
-	for _, l := range payload.Labels {
-		if strings.EqualFold(l.Name, name) || l.ID == name {
-			return l.ID, nil
+	for id, n := range g.labels {
+		if strings.EqualFold(n, name) || id == name {
+			return id, nil
 		}
 	}
-	return g.createLabel(ctx, name)
+	return "", fmt.Errorf("no labels")
 }
 
 func (g *Gmail) createLabel(ctx context.Context, name string) (string, error) {
@@ -387,6 +435,10 @@ func (g *Gmail) createLabel(ctx context.Context, name string) (string, error) {
 	if created.ID == "" {
 		return "", fmt.Errorf("gmail label: empty id")
 	}
+	if g.labels == nil {
+		g.labels = map[string]string{}
+	}
+	g.labels[created.ID] = name
 	return created.ID, nil
 }
 
@@ -447,16 +499,15 @@ var systemLabel = map[string]bool{
 	"TRASH": true, "SPAM": true, "SENT": true, "DRAFT": true,
 	"CATEGORY_PERSONAL": true, "CATEGORY_SOCIAL": true,
 	"CATEGORY_PROMOTIONS": true, "CATEGORY_UPDATES": true, "CATEGORY_FORUMS": true,
+	"CHAT": true,
 }
 
 func (g *Gmail) Send(ctx context.Context, req SendReq) error {
-	var b strings.Builder
-	fmt.Fprintf(&b, "To: %s\r\n", req.To)
-	if req.Cc != "" {
-		fmt.Fprintf(&b, "Cc: %s\r\n", req.Cc)
+	raw822, err := req.RFC822()
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(&b, "Subject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s", req.Subject, req.Body)
-	payload := map[string]any{"raw": base64.URLEncoding.EncodeToString([]byte(b.String()))}
+	payload := map[string]any{"raw": base64.URLEncoding.EncodeToString([]byte(raw822))}
 	if req.ThreadID != "" {
 		payload["threadId"] = req.ThreadID
 	}
@@ -479,6 +530,83 @@ func (g *Gmail) Send(ctx context.Context, req SendReq) error {
 		return g.Modify(ctx, req.ThreadID, ActDone)
 	}
 	return nil
+}
+
+func (g *Gmail) wakeDue(ctx context.Context) error {
+	if g.snooze == nil {
+		return nil
+	}
+	snoozed, err := g.findLabel(ctx, "snoozed")
+	if err != nil {
+		return nil
+	}
+	for _, id := range g.snooze.Due(time.Now()) {
+		if err := g.postModify(ctx, id, []string{"INBOX"}, []string{snoozed}); err != nil {
+			continue
+		}
+		_ = g.snooze.Clear(id)
+	}
+	return nil
+}
+
+func (g *Gmail) ensureProfile(ctx context.Context) error {
+	if g.me != nil && g.me.Email != "" {
+		return nil
+	}
+	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/profile")
+	if err != nil {
+		return err
+	}
+	var p struct {
+		EmailAddress string `json:"emailAddress"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if g.me == nil {
+		g.me = NewProfile("")
+	}
+	return g.me.SetEmail(p.EmailAddress)
+}
+
+func (g *Gmail) ensureLabels(ctx context.Context) error {
+	if len(g.labels) > 0 {
+		return nil
+	}
+	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/labels")
+	if err != nil {
+		return err
+	}
+	var payload struct {
+		Labels []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"labels"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return err
+	}
+	g.labels = map[string]string{}
+	for _, l := range payload.Labels {
+		g.labels[l.ID] = l.Name
+	}
+	return nil
+}
+
+func (g *Gmail) userLabelNames(ctx context.Context, ids []string) []string {
+	_ = g.ensureLabels(ctx)
+	seen := map[string]bool{}
+	var out []string
+	for _, id := range ids {
+		if systemLabel[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if name := g.labels[id]; name != "" {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 func (g *Gmail) Undo(_ context.Context) error {

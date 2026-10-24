@@ -42,9 +42,13 @@ func TestDemoSplitsAndDone(t *testing.T) {
 func TestSendReplyAll(t *testing.T) {
 	m := Demo()
 	th, _ := m.Get(context.Background(), "1")
-	to, _ := Recipients(th, true)
+	rec := th.ReplyTo(m.Owner(), true)
+	to := rec.To
 	if to == "" {
 		t.Fatal("empty recipients")
+	}
+	if strings.Contains(strings.ToLower(to), "you@local") {
+		t.Fatalf("owner still in to: %q", to)
 	}
 	if err := m.Send(context.Background(), SendReq{ThreadID: "1", To: to, Subject: "Re: Notes", Body: "ok", ReplyAll: true}); err != nil {
 		t.Fatal(err)
@@ -61,6 +65,7 @@ func TestTruncateRunes(t *testing.T) {
 }
 
 func TestGmailModifyActions(t *testing.T) {
+	t.Setenv("IRIDIUM_CONFIG_DIR", t.TempDir())
 	fake := &gmailFake{labels: []map[string]string{
 		{"id": "INBOX", "name": "INBOX"},
 		{"id": "Label_1", "name": "work"},
@@ -68,9 +73,11 @@ func TestGmailModifyActions(t *testing.T) {
 	}}
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
-	fake.unsubURL = srv.URL + "/unsub"
+	fake.unsubURL = "https://lists.example.com/unsub"
 	g := NewGmail("tok")
 	g.HTTP = &http.Client{Transport: gmailRewrite{base: http.DefaultTransport, host: srv.URL}}
+	g.snooze = NewSnoozeFile(t.TempDir())
+	g.me = NewProfile(t.TempDir())
 	ctx := context.Background()
 
 	if err := g.Modify(ctx, "tid", ActLabel.WithArg("work")); err != nil {
@@ -85,12 +92,26 @@ func TestGmailModifyActions(t *testing.T) {
 	if err := g.Modify(ctx, "tid", ActUnsub); err != nil {
 		t.Fatal(err)
 	}
+	if len(fake.unsub) != 1 || fake.unsub[0].Method != http.MethodPost || fake.unsub[0].Body != "List-Unsubscribe=One-Click" {
+		t.Fatalf("unsub %+v", fake.unsub)
+	}
+	if fake.unsubGET {
+		t.Fatal("unsubscribe used GET")
+	}
+	fake.unsubURL = "https://127.0.0.1/unsub"
+	if err := g.Modify(ctx, "tid", ActUnsub); err == nil {
+		t.Fatal("loopback unsubscribe should fail")
+	}
+	fake.unsubURL = "https://lists.example.com/bounce"
+	if err := g.Modify(ctx, "tid", ActUnsub); err == nil {
+		t.Fatal("redirect should fail")
+	}
 	when := time.Date(2026, 10, 25, 9, 0, 0, 0, time.UTC)
 	if err := g.Modify(ctx, "tid", ActRemind.WithArg(when.Format(time.RFC3339))); err != nil {
 		t.Fatal(err)
 	}
-	if fake.unsubHits != 1 {
-		t.Fatalf("unsub hits %d", fake.unsubHits)
+	if fake.created != "" {
+		t.Fatalf("minted extra label %q", fake.created)
 	}
 	modifies := fake.modifies()
 	if !hasModify(modifies, []string{"Label_1"}, nil) {
@@ -105,28 +126,40 @@ func TestGmailModifyActions(t *testing.T) {
 	if !hasModify(modifies, nil, []string{"INBOX", "UNREAD"}) {
 		t.Fatalf("unsub archive: %+v", modifies)
 	}
-	if !hasModify(modifies, []string{"Label_snooze", "Label_2"}, []string{"INBOX"}) {
-		t.Fatalf("remind: %+v created=%v", modifies, fake.created)
-	}
-	if fake.created != "remind-20261025-0900" {
-		t.Fatalf("created %q", fake.created)
+	if !hasModify(modifies, []string{"Label_snooze"}, []string{"INBOX"}) {
+		t.Fatalf("remind: %+v", modifies)
 	}
 }
 
+type unsubCall struct {
+	Method string
+	Host   string
+	Body   string
+}
+
 type gmailFake struct {
-	labels    []map[string]string
-	unsubURL  string
-	unsubHits int
-	created   string
-	reqs      []string
+	labels   []map[string]string
+	unsubURL string
+	unsub    []unsubCall
+	unsubGET bool
+	created  string
+	reqs     []string
 }
 
 func (f *gmailFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	f.reqs = append(f.reqs, r.Method+" "+r.URL.Path+" "+string(body))
 	switch {
-	case r.URL.Path == "/unsub":
-		f.unsubHits++
+	case r.URL.Path == "/unsub" || r.URL.Path == "/bounce":
+		if r.Method == http.MethodGet {
+			f.unsubGET = true
+		}
+		f.unsub = append(f.unsub, unsubCall{Method: r.Method, Host: r.Host, Body: string(body)})
+		if r.URL.Path == "/bounce" {
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 		return
 	case r.URL.Path == "/gmail/v1/users/me/labels" && r.Method == http.MethodGet:
@@ -145,6 +178,8 @@ func (f *gmailFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(r.URL.Path, "/modify"):
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{}`))
+	case r.URL.Path == "/gmail/v1/users/me/profile":
+		_, _ = w.Write([]byte(`{"emailAddress":"me@example.com"}`))
 	case strings.Contains(r.URL.Path, "/threads/"):
 		raw, _ := json.Marshal(map[string]any{
 			"id": "tid",
@@ -152,6 +187,9 @@ func (f *gmailFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"labelIds": []string{"INBOX", "UNREAD", "Label_1"},
 				"payload": map[string]any{
 					"headers": []map[string]string{
+						{"name": "From", "value": "News <news@lists.example.com>"},
+						{"name": "To", "value": "me@example.com"},
+						{"name": "Message-ID", "value": "<m1@lists.example.com>"},
 						{"name": "List-Unsubscribe", "value": "<" + f.unsubURL + ">"},
 						{"name": "List-Unsubscribe-Post", "value": "List-Unsubscribe=One-Click"},
 					},
@@ -215,7 +253,7 @@ type gmailRewrite struct {
 }
 
 func (r gmailRewrite) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Host != "gmail.googleapis.com" {
+	if req.URL.Host != "gmail.googleapis.com" && req.URL.Host != "lists.example.com" {
 		return r.base.RoundTrip(req)
 	}
 	clone := req.Clone(req.Context())

@@ -18,7 +18,7 @@ func TestNormalize(t *testing.T) {
 }
 
 func TestHelpListsCoreMap(t *testing.T) {
-	for _, s := range []string{"reply all", "done", "ctrl+k", "g i", "g o", "j k", "ctrl+s", "shift+r"} {
+	for _, s := range []string{"reply all", "done", "ctrl+k", "g i", "g o", "j k", "ctrl+s", "shift+r", "alt+enter", "list new"} {
 		if !contains(Cheatsheet, s) {
 			t.Fatalf("help missing %q", s)
 		}
