@@ -2,6 +2,8 @@ module iridium
 
 go 1.26.0
 
+toolchain go1.26.10
+
 require (
 	cloud.google.com/go/compute/metadata v0.3.0 // indirect
 	github.com/atotto/clipboard v0.1.4 // indirect
