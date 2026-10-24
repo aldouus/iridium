@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
 	"iridium/internal/config"
 	"iridium/internal/mail"
@@ -70,14 +69,7 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 	ta := textarea.New()
 	ta.Placeholder = "Write a reply…"
 	ta.CharLimit = 0
-	if th.Accessible() {
-		none := lipgloss.NewStyle()
-		ta.Prompt = "  "
-		ta.FocusedStyle = textarea.Style{Base: none, CursorLine: none, CursorLineNumber: none, EndOfBuffer: none, LineNumber: none, Placeholder: none, Prompt: none, Text: none}
-		ta.BlurredStyle = ta.FocusedStyle
-		ta.Cursor.Style = none
-		ta.Cursor.TextStyle = none
-	}
+	th.ApplyTextarea(&ta)
 	m := Model{
 		cfg:      cfg,
 		theme:    th,

@@ -6,8 +6,11 @@ import (
 	"os"
 	"strings"
 
+	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/lipgloss"
 )
+
+const ansiAccent lipgloss.Color = "11"
 
 type Theme struct {
 	Name            string
@@ -22,54 +25,25 @@ type Theme struct {
 	SurfaceSelected lipgloss.Color
 	PageBg          lipgloss.Color
 	Plain           bool
+	native          bool
+}
+
+func Default() Theme {
+	return Theme{
+		Name:   "default",
+		Accent: ansiAccent,
+		native: true,
+	}
 }
 
 func Monochrome() Theme {
-	th, err := Parse(monochromeJSON)
-	if err != nil {
-		return Theme{
-			Name:            "monochrome",
-			Accent:          "#ff4b00",
-			Text:            "#c7c7c7",
-			Muted:           "#9a9a9a",
-			Dim:             "#707070",
-			Border:          "#858585",
-			BorderMuted:     "#4d4d4d",
-			Surface:         "#202020",
-			SurfaceRaised:   "#2a2a2a",
-			SurfaceSelected: "#383838",
-			PageBg:          "#181818",
-		}
-	}
-	return th
-}
-
-func MonochromeLight() Theme {
-	th, err := Parse(monochromeLightJSON)
-	if err != nil {
-		return Theme{
-			Name:            "monochrome-light",
-			Accent:          "#c43b00",
-			Text:            "#242424",
-			Muted:           "#525252",
-			Dim:             "#707070",
-			Border:          "#666666",
-			BorderMuted:     "#a0a0a0",
-			Surface:         "#f3f3f3",
-			SurfaceRaised:   "#e8e8e8",
-			SurfaceSelected: "#c4c4c4",
-			PageBg:          "#f7f7f7",
-		}
-	}
-	return th
+	return Default()
 }
 
 func Named(name string) (Theme, error) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "monochrome", "default", "dark":
-		return Monochrome(), nil
-	case "monochrome-light", "light":
-		return MonochromeLight(), nil
+	case "", "monochrome", "default", "dark", "monochrome-light", "light":
+		return Default(), nil
 	case "high-contrast", "highcontrast", "hc":
 		return HighContrast(), nil
 	default:
@@ -163,9 +137,6 @@ func Parse(raw []byte) (Theme, error) {
 			base.SurfaceRaised = lipgloss.Color(c)
 		}
 	}
-	if base.PageBg == "" {
-		base.PageBg = "#181818"
-	}
 	if base.Surface == "" && file.Export != nil && file.Export["cardBg"] != "" {
 		base.Surface = lipgloss.Color(file.Export["cardBg"])
 	}
@@ -185,7 +156,41 @@ func (t Theme) Styles() Styles {
 	if t.Accessible() {
 		return t.plainStyles()
 	}
+	if t.native {
+		return t.terminalStyles()
+	}
 	return t.colorStyles()
+}
+
+func (t Theme) accent() lipgloss.Color {
+	if t.Accent != "" {
+		return t.Accent
+	}
+	return ansiAccent
+}
+
+func (t Theme) terminalStyles() Styles {
+	hue := t.accent()
+	base := lipgloss.NewStyle()
+	faint := base.Faint(true)
+	bold := base.Bold(true)
+	accent := base.Foreground(hue)
+	return Styles{
+		Text:   base,
+		Muted:  faint,
+		Dim:    faint,
+		Accent: accent,
+		Title:  bold,
+		Tab:    faint.Padding(0, 2),
+		TabActive: accent.Bold(true).Padding(0, 2).
+			BorderBottom(true).BorderForeground(hue),
+		Row:        base,
+		RowActive:  base.Reverse(true),
+		Button:     accent.Reverse(true).Bold(true).Padding(0, 2),
+		ButtonIdle: accent.Border(lipgloss.NormalBorder()).BorderForeground(hue).Padding(0, 2),
+		Unread:     accent,
+		Help:       faint,
+	}
 }
 
 func (t Theme) colorStyles() Styles {
@@ -225,6 +230,46 @@ func (t Theme) plainStyles() Styles {
 		Unread:     base.Bold(true),
 		Help:       base,
 	}
+}
+
+func (t Theme) ApplyTextarea(ta *textarea.Model) {
+	none := lipgloss.NewStyle()
+	if t.Accessible() {
+		ta.Prompt = "  "
+		empty := textarea.Style{
+			Base:             none,
+			CursorLine:       none,
+			CursorLineNumber: none,
+			EndOfBuffer:      none,
+			LineNumber:       none,
+			Placeholder:      none,
+			Prompt:           none,
+			Text:             none,
+		}
+		ta.FocusedStyle = empty
+		ta.BlurredStyle = empty
+		ta.Cursor.Style = none
+		ta.Cursor.TextStyle = none
+		return
+	}
+	if !t.native {
+		return
+	}
+	faint := none.Faint(true)
+	clean := textarea.Style{
+		Base:             none,
+		CursorLine:       none,
+		CursorLineNumber: none,
+		EndOfBuffer:      none,
+		LineNumber:       none,
+		Placeholder:      faint,
+		Prompt:           none,
+		Text:             none,
+	}
+	ta.FocusedStyle = clean
+	ta.BlurredStyle = clean
+	ta.Cursor.Style = none
+	ta.Cursor.TextStyle = none
 }
 
 type Styles struct {

@@ -27,7 +27,7 @@ func TestLoadEnvOverrides(t *testing.T) {
 		t.Fatalf("%+v", cfg)
 	}
 	th, err := cfg.ResolveTheme()
-	if err != nil || th.Name != "monochrome-light" {
+	if err != nil || th.Name != "default" {
 		t.Fatalf("%+v %v", th, err)
 	}
 }
