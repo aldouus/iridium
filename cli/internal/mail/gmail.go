@@ -169,8 +169,6 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	return th.sanitized(), nil
 }
 
-// WriteAttachment streams a Gmail attachmentId payload to w. It does not use the
-// 4MiB JSON cap on get, and it is not called from Get or List.
 func (g *Gmail) WriteAttachment(ctx context.Context, messageID, attachmentID string, w io.Writer) error {
 	if messageID == "" || attachmentID == "" {
 		return fmt.Errorf("attachment download failed")

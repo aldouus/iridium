@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 )
 
-// Sanitizer strips terminal control data from mail text after HTML entity decoding.
 type Sanitizer struct{}
 
 func (Sanitizer) String(s string) string {
