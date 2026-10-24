@@ -137,8 +137,12 @@ func Parse(raw []byte) (Theme, error) {
 			base.SurfaceRaised = lipgloss.Color(c)
 		}
 	}
-	if base.Surface == "" && file.Export != nil && file.Export["cardBg"] != "" {
-		base.Surface = lipgloss.Color(file.Export["cardBg"])
+	if base.PageBg == "" {
+		if base.Text != "" {
+			base.PageBg = base.Text
+		} else {
+			base.PageBg = "#181818"
+		}
 	}
 	return base, nil
 }
@@ -170,65 +174,60 @@ func (t Theme) accent() lipgloss.Color {
 }
 
 func (t Theme) terminalStyles() Styles {
-	hue := t.accent()
 	base := lipgloss.NewStyle()
 	faint := base.Faint(true)
 	bold := base.Bold(true)
-	accent := base.Foreground(hue)
 	return Styles{
-		Text:   base,
-		Muted:  faint,
-		Dim:    faint,
-		Accent: accent,
-		Title:  bold,
-		Tab:    faint.Padding(0, 2),
-		TabActive: accent.Bold(true).Padding(0, 2).
-			BorderBottom(true).BorderForeground(hue),
-		Row:        base,
-		RowActive:  base.Reverse(true),
-		Button:     accent.Reverse(true).Bold(true).Padding(0, 2),
-		ButtonIdle: accent.Border(lipgloss.NormalBorder()).BorderForeground(hue).Padding(0, 2),
-		Unread:     accent,
-		Help:       faint,
+		Text:      base,
+		Muted:     faint,
+		Dim:       faint,
+		Accent:    base.Foreground(t.accent()),
+		Title:     bold,
+		Tab:       faint.Padding(0, 2),
+		TabActive: bold.Underline(true).Padding(0, 2),
+		Row:       base,
+		RowActive: base.Reverse(true),
+		Button:    base.Reverse(true).Bold(true).Padding(0, 2),
+		Unread:    bold,
+		Help:      faint,
+		Error:     bold.Foreground(lipgloss.Color("9")),
 	}
 }
 
 func (t Theme) colorStyles() Styles {
 	return Styles{
-		Text:   lipgloss.NewStyle().Foreground(t.Text),
-		Muted:  lipgloss.NewStyle().Foreground(t.Muted),
-		Dim:    lipgloss.NewStyle().Foreground(t.Dim),
-		Accent: lipgloss.NewStyle().Foreground(t.Accent),
-		Title:  lipgloss.NewStyle().Foreground(t.Text).Bold(true),
-		Tab:    lipgloss.NewStyle().Foreground(t.Dim).Padding(0, 2),
-		TabActive: lipgloss.NewStyle().Foreground(t.Accent).Bold(true).Padding(0, 2).
-			BorderBottom(true).BorderForeground(t.Accent),
+		Text:      lipgloss.NewStyle().Foreground(t.Text),
+		Muted:     lipgloss.NewStyle().Foreground(t.Muted),
+		Dim:       lipgloss.NewStyle().Foreground(t.Dim),
+		Accent:    lipgloss.NewStyle().Foreground(t.Accent),
+		Title:     lipgloss.NewStyle().Foreground(t.Text).Bold(true),
+		Tab:       lipgloss.NewStyle().Foreground(t.Dim).Padding(0, 2),
+		TabActive: lipgloss.NewStyle().Foreground(t.Accent).Bold(true).Underline(true).Padding(0, 2),
 		Row:       lipgloss.NewStyle().Foreground(t.Text),
 		RowActive: lipgloss.NewStyle().Foreground(t.Text).Background(t.SurfaceSelected),
 		Button:    lipgloss.NewStyle().Foreground(t.PageBg).Background(t.Accent).Bold(true).Padding(0, 2),
-		ButtonIdle: lipgloss.NewStyle().Foreground(t.Accent).Border(lipgloss.NormalBorder()).
-			BorderForeground(t.Accent).Padding(0, 2),
-		Unread: lipgloss.NewStyle().Foreground(t.Accent),
-		Help:   lipgloss.NewStyle().Foreground(t.Dim),
+		Unread:    lipgloss.NewStyle().Foreground(t.Accent),
+		Help:      lipgloss.NewStyle().Foreground(t.Dim),
+		Error:     lipgloss.NewStyle().Foreground(t.Accent).Bold(true),
 	}
 }
 
 func (t Theme) plainStyles() Styles {
 	base := lipgloss.NewStyle()
 	return Styles{
-		Text:       base,
-		Muted:      base,
-		Dim:        base,
-		Accent:     base,
-		Title:      base.Bold(true),
-		Tab:        base.Padding(0, 2),
-		TabActive:  base.Bold(true).Underline(true).Padding(0, 2),
-		Row:        base,
-		RowActive:  base.Bold(true),
-		Button:     base.Bold(true).Underline(true),
-		ButtonIdle: base,
-		Unread:     base.Bold(true),
-		Help:       base,
+		Text:      base,
+		Muted:     base,
+		Dim:       base,
+		Accent:    base,
+		Title:     base.Bold(true),
+		Tab:       base.Padding(0, 2),
+		TabActive: base.Bold(true).Underline(true).Padding(0, 2),
+		Row:       base,
+		RowActive: base.Bold(true),
+		Button:    base.Bold(true).Underline(true),
+		Unread:    base.Bold(true),
+		Help:      base,
+		Error:     base.Bold(true),
 	}
 }
 
@@ -250,32 +249,61 @@ func (t Theme) ApplyTextarea(ta *textarea.Model) {
 		ta.BlurredStyle = empty
 		ta.Cursor.Style = none
 		ta.Cursor.TextStyle = none
+		ta.Blur()
 		return
 	}
-	if !t.native {
+	if t.native {
+		faint := none.Faint(true)
+		clean := textarea.Style{
+			Base:             none,
+			CursorLine:       none,
+			CursorLineNumber: none,
+			EndOfBuffer:      none,
+			LineNumber:       none,
+			Placeholder:      faint,
+			Prompt:           none,
+			Text:             none,
+		}
+		ta.FocusedStyle = clean
+		ta.BlurredStyle = clean
+		ta.Cursor.Style = none
+		ta.Cursor.TextStyle = none
+		ta.Blur()
 		return
 	}
-	faint := none.Faint(true)
-	clean := textarea.Style{
+	fg := func(c lipgloss.Color) lipgloss.Style {
+		if c == "" {
+			return none
+		}
+		return lipgloss.NewStyle().Foreground(c)
+	}
+	cursorLine := none
+	if t.SurfaceSelected != "" {
+		cursorLine = lipgloss.NewStyle().Background(t.SurfaceSelected)
+	}
+	focused := textarea.Style{
 		Base:             none,
-		CursorLine:       none,
-		CursorLineNumber: none,
-		EndOfBuffer:      none,
-		LineNumber:       none,
-		Placeholder:      faint,
-		Prompt:           none,
-		Text:             none,
+		CursorLine:       cursorLine,
+		CursorLineNumber: fg(t.Dim),
+		EndOfBuffer:      fg(t.Dim),
+		LineNumber:       fg(t.Dim),
+		Placeholder:      fg(t.Muted),
+		Prompt:           fg(t.Accent),
+		Text:             fg(t.Text),
 	}
-	ta.FocusedStyle = clean
-	ta.BlurredStyle = clean
+	blurred := focused
+	blurred.CursorLine = none
+	ta.FocusedStyle = focused
+	ta.BlurredStyle = blurred
 	ta.Cursor.Style = none
 	ta.Cursor.TextStyle = none
+	ta.Blur()
 }
 
 type Styles struct {
 	Text, Muted, Dim, Accent, Title lipgloss.Style
 	Tab, TabActive                  lipgloss.Style
 	Row, RowActive                  lipgloss.Style
-	Button, ButtonIdle              lipgloss.Style
-	Unread, Help                    lipgloss.Style
+	Button                          lipgloss.Style
+	Unread, Help, Error             lipgloss.Style
 }

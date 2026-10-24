@@ -38,7 +38,7 @@ func (m Model) View() string {
 }
 
 func (m Model) paintPage(s string) string {
-	if m.theme.Name != "high-contrast" {
+	if m.theme.Accessible() || m.theme.Name != "high-contrast" {
 		return s
 	}
 	w, h := max(1, m.width), max(1, m.height)
@@ -58,7 +58,7 @@ func (m Model) viewSignIn() string {
 	}
 	btn := m.styles.Button.Render(label)
 	if m.err != "" {
-		btn = m.styles.Muted.Render(m.err)
+		btn = m.styles.Error.Render(m.err)
 	}
 	block := sentence + "\n\n" + btn
 	return center(block, m.width, m.height)
@@ -88,7 +88,7 @@ func (m Model) viewList() string {
 		b.WriteByte('\n')
 	}
 	if m.err != "" {
-		b.WriteString(m.styles.Muted.Render(m.err))
+		b.WriteString(m.styles.Error.Render(m.err))
 	} else if m.status != "" {
 		b.WriteString(m.styles.Help.Render(m.status))
 	} else if m.filter != "" {
@@ -104,7 +104,9 @@ func (m Model) viewThread() string {
 		"\n" + m.styles.Muted.MaxHeight(1).MaxWidth(w).Width(w).Render(row.threadSender(m.thread))
 	m.vp.Height = max(3, m.height-3)
 	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
-	if m.status != "" {
+	if m.err != "" {
+		foot = m.styles.Error.Render(m.err)
+	} else if m.status != "" {
 		foot = m.styles.Help.Render(m.status)
 	}
 	return head + "\n" + m.vp.View() + "\n" + foot
@@ -124,7 +126,13 @@ func (m Model) viewCompose() string {
 	if cc != "" {
 		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)
 	}
-	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
+	foot := m.styles.Help.Render("ctrl+enter send  esc")
+	if m.err != "" {
+		foot = m.styles.Error.Render(m.err)
+	} else if m.status != "" {
+		foot = m.styles.Help.Render(m.status)
+	}
+	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + foot
 }
 
 func (m Model) tabStrip() (imp, oth, extra string) {

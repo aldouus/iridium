@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 
 	"iridium/internal/config"
 	"iridium/internal/mail"
@@ -229,5 +231,33 @@ func TestComposeSendsReplyAll(t *testing.T) {
 	m = next.(Model)
 	if store.Last.Body != "looks good" || !store.Last.ReplyAll {
 		t.Fatalf("%+v", store.Last)
+	}
+}
+
+func TestDefaultThemeRejectsTruecolorAnd256(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	m := testModel()
+	rejectTruecolor256(t, "sign-in", m.View())
+
+	next, _ := m.Update(listMsg{threads: mustList(t)})
+	m = next.(Model)
+	m.screen = screenList
+	rejectTruecolor256(t, "inbox", m.View())
+
+	m.thread = mail.Thread{ID: "1", Sender: "Ada Lovelace", To: "you@local", Subject: "Notes", Body: "hello"}
+	m.openCompose(true, false)
+	m.compose.Blur()
+	rejectTruecolor256(t, "compose-blur", m.View())
+	m.compose.Focus()
+	rejectTruecolor256(t, "compose-focus", m.View())
+}
+
+func rejectTruecolor256(t *testing.T, label, s string) {
+	t.Helper()
+	for _, bad := range []string{"38;2", "48;2", "38;5", "48;5"} {
+		if strings.Contains(s, bad) {
+			t.Fatalf("%s contains %s:\n%s", label, bad, s)
+		}
 	}
 }

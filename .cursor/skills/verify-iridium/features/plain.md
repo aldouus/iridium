@@ -1,6 +1,6 @@
 # Default / plain / high-contrast
 
-The default theme uses the terminal's own colors: no painted page background, no truecolor or 256-color SGR (`38;2` / `48;2` / `38;5` / `48;5`). Hue is ANSI 0–15 (accent is bright yellow / index 11); emphasis is bold, reverse, and faint. Switching the terminal palette changes the app with no config change.
+The default theme uses the terminal's own colors: no painted page background, no truecolor or 256-color SGR (`38;2` / `48;2` / `38;5` / `48;5`). Unread rows and the active tab use bold (and underline) in the default foreground; selection and the sign-in button use reverse. ANSI 11 is only for small chrome (search `/`, label prompt). Switching the terminal palette changes the app with no config change.
 
 Accessible list and thread rendering. Text prefixes for unread (`N`), star (`*`), selection (`x`), and the cursor (`>`). `--plain` drops color and box drawing; `--theme high-contrast` is yellow/white on black.
 

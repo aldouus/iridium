@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-- Tabs `Important` and `Other` (active tab uses the accent underline)
+- Tabs `Important` and `Other` (active tab is bold/underline in the default foreground)
 - One row per thread at any width: sender, subject, first-line snippet (`listRow`)
 - Leading gutter: `>` cursor, `x` selected, `*` starred, `N` unread (works without color)
 - Demo Important: Ada Lovelace / Grace Hopper / Alan Kay; Other: Store / News

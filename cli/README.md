@@ -10,7 +10,7 @@ export GOOGLE_CLIENT_SECRET=...
 go run ./cmd/iridium
 ```
 
-`--demo` uses sample threads. `--theme monochrome-light` or `--theme-file path.json` overrides the default monochrome palette (ported from mise).
+`--demo` uses sample threads. The default theme follows the terminal's own colors. `--theme high-contrast` is opt-in; `--theme-file path.json` loads a custom palette.
 
 Config lives in `~/.config/iridium/config.json`:
 
@@ -18,4 +18,4 @@ Config lives in `~/.config/iridium/config.json`:
 { "theme": "monochrome" }
 ```
 
-Sign in is one sentence and one button. After auth, `Important` / `Other` list sender, subject, and the first line on a single row. Enter opens the thread; Enter again is reply-all; `e` marks done. `?` is the shortcut map, `ctrl+k` is Command. Theme JSON matches the mise monochrome files under `themes/`.
+Sign in is one sentence and one button. After auth, `Important` / `Other` list sender, subject, and the first line on a single row. Enter opens the thread; Enter again is reply-all; `e` marks done. `?` is the shortcut map, `ctrl+k` is Command.

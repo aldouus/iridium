@@ -24,7 +24,7 @@ func TestLoadFileOverrides(t *testing.T) {
 		t.Fatal(err)
 	}
 	th, err := LoadFile(p)
-	if err != nil || th.Accent != "#00ff00" || th.Text != "#111111" || th.native {
+	if err != nil || th.Accent != "#00ff00" || th.Text != "#111111" || th.PageBg != "#111111" || th.native {
 		t.Fatalf("%+v %v", th, err)
 	}
 }
