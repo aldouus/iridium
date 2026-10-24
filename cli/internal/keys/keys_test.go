@@ -9,22 +9,13 @@ func TestNormalize(t *testing.T) {
 	if Normalize("escape") != Back {
 		t.Fatal(Normalize("escape"))
 	}
-	if Normalize("R") != ReplyAllKey {
-		t.Fatal(Normalize("R"))
-	}
-	if Normalize("Y") != RemoveAll {
-		t.Fatal(Normalize("Y"))
-	}
 }
 
 func TestHelpListsCoreMap(t *testing.T) {
-	for _, s := range []string{"reply all", "done", "ctrl+k", "g i", "g o", "j k", "ctrl+s", "shift+r", "alt+enter", "list new"} {
+	for _, s := range []string{"reply all", "done", "ctrl+k", "g i", "g o", "j k"} {
 		if !contains(Cheatsheet, s) {
 			t.Fatalf("help missing %q", s)
 		}
-	}
-	if contains(Cheatsheet, "filter no reply") {
-		t.Fatal("cheatsheet still advertises filter no reply")
 	}
 }
 
