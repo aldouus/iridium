@@ -203,6 +203,18 @@ func TestHelpAndCommand(t *testing.T) {
 	if !strings.Contains(m.View(), "send + done") {
 		t.Fatalf("scrolled help missing send:\n%s", m.View())
 	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	m = next.(Model)
+	if cmd != nil || m.overlay != overlayHelp {
+		t.Fatal("q in help should not quit")
+	}
+	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("ctrl+c from help")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatal("expected QuitMsg from help")
+	}
 }
 
 func TestDemoSignedStartsOnList(t *testing.T) {

@@ -364,6 +364,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.MouseMsg:
 		return m.handleMouse(msg)
 	case tea.KeyMsg:
+		// ctrl+c quits from every screen, including help. q is list-only.
+		if keys.Normalize(msg.String()) == keys.Quit {
+			return m, tea.Quit
+		}
 		if m.overlay == overlayHelp {
 			return m.updateHelp(msg)
 		}
