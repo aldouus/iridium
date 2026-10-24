@@ -42,7 +42,10 @@ func Run(cfg config.Config) error {
 }
 
 func runProgram(m Model) (err error) {
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
+	// Bubble Tea also listens for SIGTERM/SIGINT and sends Quit on the program
+	// channel. A second send blocks shutdown and leaves the alt screen up, so
+	// this process handles those signals itself.
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithoutSignalHandler())
 
 	defer func() {
 		if r := recover(); r != nil {
