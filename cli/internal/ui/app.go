@@ -69,7 +69,9 @@ type Model struct {
 	busy      string
 	spin      int
 	helpOff   int
+	drafts    draftStore
 	recovered draftFile
+	threadReq string
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -90,10 +92,7 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 		m.screen = screenList
 		m.busy = "Loading list…"
 	}
-	if d, err := readDraft(); err == nil && strings.TrimSpace(d.Body) != "" {
-		m.recovered = d
-		m.status = "draft recovered"
-	}
+	m.loadDraftState()
 	return m
 }
 
@@ -104,7 +103,7 @@ func (m Model) Init() tea.Cmd {
 		}
 	}
 	if m.screen == screenList {
-		return m.loadList
+		return tea.Batch(m.loadList, spinTick())
 	}
 	return nil
 }
@@ -115,6 +114,7 @@ type listMsg struct {
 }
 
 type threadMsg struct {
+	id     string
 	thread mail.Thread
 	err    error
 }
@@ -142,12 +142,12 @@ func (m Model) loadList() tea.Msg {
 func (m Model) loadThread(id string) tea.Cmd {
 	return func() tea.Msg {
 		if err := probeLoad("thread"); err != nil {
-			return threadMsg{err: err}
+			return threadMsg{id: id, err: err}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		th, err := m.store.Get(ctx, id)
-		return threadMsg{thread: th, err: err}
+		return threadMsg{id: id, thread: th, err: err}
 	}
 }
 
@@ -201,6 +201,14 @@ func probeLoad(op string) error {
 
 func spinTick() tea.Cmd {
 	return tea.Tick(80*time.Millisecond, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func (m Model) withBusy(text string, cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	m.busy = text
+	if !isDraftErr(m.err) {
+		m.err = ""
+	}
+	return m, tea.Batch(cmd, spinTick())
 }
 
 func (m Model) undoCmd() tea.Cmd {
@@ -298,14 +306,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.vp.Width = max(20, msg.Width)
 		m.vp.Height = max(5, msg.Height-3)
-		m.compose.SetWidth(max(20, msg.Width-4))
-		m.compose.SetHeight(max(6, msg.Height/3))
+		m.compose.SetWidth(max(1, msg.Width-2))
+		m.compose.SetHeight(max(1, msg.Height-4))
 		m.clampHelp()
 		return m, nil
-	case busyMsg:
-		m.busy = msg.text
-		m.err = ""
-		return m, spinTick()
 	case tickMsg:
 		if m.busy == "" {
 			return m, nil
@@ -322,9 +326,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cursor >= len(m.visible()) {
 			m.cursor = max(0, len(m.visible())-1)
 		}
-		m.err = ""
+		if !isDraftErr(m.err) {
+			m.err = ""
+		}
 		return m, nil
 	case threadMsg:
+		if msg.id != m.threadReq {
+			return m, nil
+		}
 		m.busy = ""
 		if msg.err != nil {
 			m.err = msg.err.Error()
@@ -334,7 +343,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp.SetContent(threadBody(msg.thread))
 		m.vp.GotoTop()
 		m.screen = screenThread
-		m.err = ""
+		if !isDraftErr(m.err) {
+			m.err = ""
+		}
 		return m, nil
 	case failMsg:
 		m.busy = ""
@@ -350,15 +361,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = msg.store
 		m.screen = screenList
-		m.busy = "Loading list…"
-		m.err = ""
-		return m, m.loadList
+		return m.withBusy("Loading list…", m.loadList)
 	case statusMsg:
 		m.busy = ""
 		m.status = string(msg)
 		if m.screen != screenCompose {
-			m.busy = "Loading list…"
-			return m, m.loadList
+			return m.withBusy("Loading list…", m.loadList)
 		}
 		return m, nil
 	case tea.MouseMsg:
@@ -373,13 +381,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if keys.Normalize(msg.String()) == keys.QuitList && m.screen == screenList && m.overlay == overlayNone && !m.gChord {
 			return m, tea.Quit
 		}
-		was := m.screen
 		next, cmd := m.handleKey(msg)
 		nm := next.(Model)
 		if nm.overlay == overlayHelp && m.overlay != overlayHelp {
 			nm.helpOff = 0
 		}
-		nm.syncDraft(was)
+		nm.persistDraft()
 		return nm, cmd
 	}
 	if m.screen == screenThread && m.overlay == overlayNone {
@@ -426,9 +433,8 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if i := m.listIndexAt(ev.Y); i >= 0 {
 				m.cursor = i
 				if cur := m.current(); cur != nil {
-					m.busy = "Opening thread…"
-					m.err = ""
-					return m, m.loadThread(cur.ID)
+					m.threadReq = cur.ID
+					return m.withBusy("Opening thread…", m.loadThread(cur.ID))
 				}
 			}
 		}
@@ -466,7 +472,11 @@ func (m Model) updateHelp(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) listWindow() (off, bodyH int) {
-	bodyH = max(1, m.height-2)
+	used := m.headerHeight()
+	if m.statusLine() != "" {
+		used++
+	}
+	bodyH = max(1, m.height-used)
 	off = m.cursor - bodyH + 1
 	if off < 0 {
 		off = 0
@@ -478,11 +488,12 @@ func (m Model) listWindow() (off, bodyH int) {
 }
 
 func (m Model) listIndexAt(y int) int {
-	if y < 1 {
+	headerH := m.headerHeight()
+	if y < headerH {
 		return -1
 	}
 	off, bodyH := m.listWindow()
-	i := off + y - 1
+	i := off + y - headerH
 	vis := m.visible()
 	if i < 0 || i >= len(vis) || i >= off+bodyH {
 		return -1
@@ -495,9 +506,11 @@ func helpLines() []string {
 }
 
 func (m Model) helpPageSize() int {
-	boxH := max(6, m.height-4)
-	inner := boxH - 4 - 2
-	return max(3, inner)
+	page, _, _, _ := m.helpLayout()
+	if page < 1 {
+		return 1
+	}
+	return page
 }
 
 func (m *Model) clampHelp() {
@@ -528,8 +541,6 @@ func threadBody(t mail.Thread) string {
 	b.WriteString(t.Body)
 	return b.String()
 }
-
-type busyMsg struct{ text string }
 
 type failMsg struct{ err error }
 

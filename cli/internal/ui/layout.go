@@ -11,8 +11,8 @@ import (
 )
 
 func rowLine(th theme.Styles, t mail.Thread, width int, active bool) string {
-	if width < 20 {
-		width = 20
+	if width < 1 {
+		width = 1
 	}
 	st := th.Row
 	if active {
@@ -21,12 +21,29 @@ func rowLine(th theme.Styles, t mail.Thread, width int, active bool) string {
 		st = th.Unread
 	}
 	inner := width - st.GetHorizontalPadding()
+	if inner < 1 {
+		inner = 1
+	}
 	senderW, subjW, snipW := rowColumns(inner)
 	sender := pad(mail.Truncate(displaySender(t.Sender), senderW), senderW)
 	subj := pad(mail.Truncate(t.Subject, subjW), subjW)
 	snip := pad(mail.Truncate(t.Snippet, snipW), snipW)
 	line := sender + "  " + subj + "  " + snip
+	if utf8.RuneCountInString(line) > inner {
+		line = string([]rune(line)[:inner])
+	}
 	return st.Width(width).MaxWidth(width).Render(line)
+}
+
+func clipCols(s string, n int) string {
+	if n < 1 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 func rowColumns(inner int) (senderW, subjW, snipW int) {

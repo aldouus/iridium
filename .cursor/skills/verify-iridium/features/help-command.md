@@ -20,10 +20,8 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/start.sh"
 "$SCRIPTS/send.sh" '?'
 "$SCRIPTS/snap.sh" help-top        # shortcuts + reply all
-# page to the bottom so send / scroll / filter are visible
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-  "$SCRIPTS/send.sh" j
-done
+# G jumps to the last page. Twenty j presses stay above quit / send.
+"$SCRIPTS/send.sh" G
 "$SCRIPTS/snap.sh" help-bottom     # scroll / quit / send
 "$SCRIPTS/send.sh" Escape
 "$SCRIPTS/send.sh" C-k

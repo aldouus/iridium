@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"os"
 	"strings"
 	"time"
 
@@ -13,13 +14,10 @@ import (
 
 func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	k := keys.Normalize(msg.String())
-	if k == keys.Quit {
-		return m, tea.Quit
-	}
 	if m.overlay != overlayNone {
 		return m.handleOverlay(msg, k)
 	}
-	if k == keys.Help {
+	if k == keys.Help && m.screen != screenCompose {
 		m.overlay = overlayHelp
 		return m, nil
 	}
@@ -51,11 +49,6 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 	switch m.overlay {
-	case overlayHelp:
-		if k == keys.Back || k == keys.Help {
-			m.overlay = overlayNone
-		}
-		return m, nil
 	case overlayCommand:
 		return m.handleCommand(msg, k)
 	case overlaySearch:
@@ -131,9 +124,7 @@ func (m Model) goSplit(split mail.Split) (tea.Model, tea.Cmd) {
 	m.list = nil
 	m.screen = screenList
 	m.overlay = overlayNone
-	m.busy = "Loading list…"
-	m.err = ""
-	return m, m.loadList
+	return m.withBusy("Loading list…", m.loadList)
 }
 
 func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
@@ -174,9 +165,8 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		return m.goSplit(mail.Other)
 	case keys.Open:
 		if cur := m.current(); cur != nil {
-			m.busy = "Opening thread…"
-			m.err = ""
-			return m, m.loadThread(cur.ID)
+			m.threadReq = cur.ID
+			return m.withBusy("Opening thread…", m.loadThread(cur.ID))
 		}
 	case keys.Go:
 		m.gChord = true
@@ -206,6 +196,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Search:
 		m.overlay = overlaySearch
 	case keys.Compose:
+		m.thread = mail.Thread{}
 		m.openCompose(false, false)
 	case keys.Label:
 		return m.openPrompt("label")
@@ -233,9 +224,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	switch k {
 	case keys.Back:
 		m.screen = screenList
-		m.busy = "Loading list…"
-		m.err = ""
-		return m, m.loadList
+		return m.withBusy("Loading list…", m.loadList)
 	case keys.Open:
 		m.openCompose(true, false)
 		return m, nil
@@ -304,6 +293,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 
 func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 	if k == keys.Back {
+		m.discardDraft()
 		if m.thread.ID != "" {
 			m.screen = screenThread
 		} else {
@@ -334,6 +324,9 @@ func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 		subj = "Re: " + subj
 	}
 	req := mail.SendReq{ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body, ReplyAll: m.replyAll, AndDone: andDone}
+	_, clear := m.drafts.matching(th.ID, m.replyAll, m.forward)
+	drafts := m.drafts
+	store := m.store
 	m.compose.Blur()
 	if m.thread.ID != "" {
 		m.screen = screenThread
@@ -343,8 +336,13 @@ func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := m.store.Send(ctx, req); err != nil {
+		if err := store.Send(ctx, req); err != nil {
 			return statusMsg(err.Error())
+		}
+		if clear {
+			if err := drafts.remove(); err != nil {
+				return failMsg{err: err}
+			}
 		}
 		return statusMsg("sent")
 	}
@@ -358,25 +356,30 @@ func (m *Model) openCompose(replyAll, forward bool) {
 	m.screen = screenCompose
 	m.replyAll = replyAll
 	m.forward = forward
+	body := ""
 	if forward {
-		m.compose.SetValue("\n\n----------\n" + m.thread.Body)
-	} else {
-		m.compose.SetValue("")
+		body = "\n\n----------\n" + m.thread.Body
 	}
+	if d, ok := m.drafts.matching(m.thread.ID, replyAll, forward); ok {
+		body = d.Body
+	} else if _, err := m.drafts.read(); err != nil && !os.IsNotExist(err) {
+		m.err = draftErrText(err)
+	}
+	m.compose.SetValue(body)
 	m.compose.Focus()
 }
 
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {
-	if ids := m.targetIDs(); len(ids) > 0 {
-		m.lastID = ids[0]
-		m.lastAct = a
+	ids := m.targetIDs()
+	if len(ids) == 0 {
+		return m, nil
 	}
+	m.lastID = ids[0]
+	m.lastAct = a
 	if m.screen == screenThread && a == mail.ActDone {
 		m.screen = screenList
 	}
-	m.busy = "Working…"
-	m.err = ""
-	return m, m.modify(a)
+	return m.withBusy("Working…", m.modify(a))
 }
 
 func (m *Model) toggleSelect() {

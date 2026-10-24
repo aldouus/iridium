@@ -57,13 +57,13 @@ func runProgram(m Model) (err error) {
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(sigs)
 
-	var got os.Signal
+	got := make(chan os.Signal, 1)
 	go func() {
 		s, ok := <-sigs
 		if !ok {
 			return
 		}
-		got = s
+		got <- s
 		p.Quit()
 	}()
 
@@ -71,14 +71,17 @@ func runProgram(m Model) (err error) {
 	if fm, ok := final.(Model); ok {
 		fm.flushDraftOnExit()
 	}
-	if got != nil {
-		fmt.Fprintf(os.Stderr, "iridium: received %s (terminal restored)\n", got)
+	var sig os.Signal
+	select {
+	case sig = <-got:
+		fmt.Fprintf(os.Stderr, "iridium: received %s (terminal restored)\n", sig)
+	default:
 	}
 	if runErr != nil {
 		if errors.Is(runErr, tea.ErrProgramPanic) {
 			fmt.Fprintln(os.Stderr, "iridium: panic (terminal restored)")
 		}
-		if errors.Is(runErr, tea.ErrInterrupted) && got == nil {
+		if errors.Is(runErr, tea.ErrInterrupted) && sig == nil {
 			fmt.Fprintln(os.Stderr, "iridium: interrupted (terminal restored)")
 		}
 		return runErr

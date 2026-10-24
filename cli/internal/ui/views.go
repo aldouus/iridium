@@ -23,9 +23,9 @@ func (m Model) View() string {
 	}
 	switch m.overlay {
 	case overlayHelp:
-		return overlayBox(m.viewHelp(), body, m.width, m.height)
+		return overlayBox(m.viewHelp(), m.width, m.height)
 	case overlayCommand:
-		return overlayBox(m.viewCommand(), body, m.width, m.height)
+		return overlayBox(m.viewCommand(), m.width, m.height)
 	case overlaySearch:
 		return body + "\n" + m.styles.Accent.Render("/"+m.searchQ)
 	case overlayPrompt:
@@ -34,24 +34,86 @@ func (m Model) View() string {
 	return body
 }
 
+func (m Model) helpBox() (textW, textH int, st lipgloss.Style) {
+	width, height := m.width, m.height
+	if width < 1 {
+		width = 1
+	}
+	if height < 1 {
+		height = 1
+	}
+	st = lipgloss.NewStyle().Border(lipgloss.NormalBorder()).Padding(1, 2)
+	fw, fh := st.GetFrameSize()
+	if width <= fw || height <= fh {
+		st = lipgloss.NewStyle().Border(lipgloss.NormalBorder())
+		fw, fh = st.GetFrameSize()
+	}
+	textW = max(1, width-fw)
+	textH = max(1, height-fh)
+	hp := st.GetHorizontalPadding()
+	vp := st.GetVerticalPadding()
+	boxW := textW + hp
+	if boxW > 72 {
+		boxW = 72
+		textW = max(1, boxW-hp)
+	}
+	boxH := textH + vp
+	st = st.Width(boxW).Height(boxH)
+	return textW, textH, st
+}
+
+func (m Model) helpLayout() (page int, showFoot bool, textW int, st lipgloss.Style) {
+	var textH int
+	textW, textH, st = m.helpBox()
+	n := len(helpLines())
+	switch {
+	case textH <= 1:
+		return 0, false, textW, st
+	case n+1 <= textH:
+		return n, false, textW, st
+	case textH == 2:
+		return 1, false, textW, st
+	default:
+		return textH - 2, true, textW, st
+	}
+}
+
 func (m Model) viewHelp() string {
 	lines := helpLines()
-	page := m.helpPageSize()
+	page, showFoot, textW, _ := m.helpLayout()
 	off := m.helpOff
 	if off < 0 {
 		off = 0
 	}
-	maxOff := max(0, len(lines)-page)
+	maxOff := 0
+	if page > 0 {
+		maxOff = max(0, len(lines)-page)
+	}
 	if off > maxOff {
 		off = maxOff
 	}
-	end := min(len(lines), off+page)
-	shown := strings.Join(lines[off:end], "\n")
-	inner := m.styles.Title.Render("shortcuts") + "\n" + m.styles.Text.Render(shown)
-	if maxOff > 0 {
-		inner += "\n" + m.styles.Help.Render(fmt.Sprintf("j/k scroll  %d–%d/%d", off+1, end, len(lines)))
+	end := off
+	if page > 0 {
+		end = off + page
+		if end > len(lines) {
+			end = len(lines)
+		}
 	}
-	return inner
+	var b strings.Builder
+	b.WriteString(m.styles.Title.Render(clipCols("shortcuts", textW)))
+	for _, ln := range lines[off:end] {
+		b.WriteByte('\n')
+		b.WriteString(m.styles.Text.Render(clipCols(ln, textW)))
+	}
+	if showFoot && maxOff > 0 {
+		foot := fmt.Sprintf("j/k %d–%d/%d", off+1, end, len(lines))
+		if lipgloss.Width(foot) > textW {
+			foot = fmt.Sprintf("%d–%d/%d", off+1, end, len(lines))
+		}
+		b.WriteByte('\n')
+		b.WriteString(m.styles.Help.Render(clipCols(foot, textW)))
+	}
+	return b.String()
 }
 
 func (m Model) statusLine() string {
@@ -86,22 +148,10 @@ func (m Model) viewSignIn() string {
 }
 
 func (m Model) viewList() string {
-	imp := m.styles.Tab
-	oth := m.styles.Tab
-	if m.split == mail.Important {
-		imp = m.styles.TabActive
-	} else if m.split == mail.Other {
-		oth = m.styles.TabActive
-	}
-	tabs := imp.Render("Important") + oth.Render("Other")
-	if m.split != mail.Important && m.split != mail.Other {
-		tabs += m.styles.TabActive.Render(string(m.split))
-	}
-	header := lipgloss.NewStyle().Width(max(1, m.width)).Render(tabs)
 	off, bodyH := m.listWindow()
 	vis := m.visible()
 	var b strings.Builder
-	b.WriteString(header + "\n")
+	b.WriteString(m.listHeader() + "\n")
 	if len(vis) == 0 && m.busy == "" && m.err == "" {
 		b.WriteString(m.styles.Dim.Render("  no messages"))
 	}
@@ -142,19 +192,34 @@ func (m Model) viewCompose() string {
 	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
 }
 
-func overlayBox(inner, under string, width, height int) string {
-	box := lipgloss.NewStyle().
-		Border(lipgloss.NormalBorder()).
-		Padding(1, 2).
-		Width(min(72, max(24, width-8))).
-		MaxHeight(max(6, height-4)).
-		Render(inner)
-	return center(box, width, height)
+func (m Model) listHeader() string {
+	imp := m.styles.Tab
+	oth := m.styles.Tab
+	if m.split == mail.Important {
+		imp = m.styles.TabActive
+	} else if m.split == mail.Other {
+		oth = m.styles.TabActive
+	}
+	tabs := imp.Render("Important") + oth.Render("Other")
+	if m.split != mail.Important && m.split != mail.Other {
+		tabs += m.styles.TabActive.Render(string(m.split))
+	}
+	return lipgloss.NewStyle().Width(max(1, m.width)).Render(tabs)
 }
 
-func min(a, b int) int {
-	if a < b {
-		return a
+func (m Model) headerHeight() int {
+	h := m.listHeader()
+	if h == "" {
+		return 1
 	}
-	return b
+	n := strings.Count(h, "\n") + 1
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func overlayBox(inner string, width, height int) string {
+	_, _, st := (Model{width: width, height: height}).helpBox()
+	return center(st.Render(inner), width, height)
 }

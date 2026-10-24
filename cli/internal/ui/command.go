@@ -16,7 +16,11 @@ type cmdItem struct {
 
 func commandItems() []cmdItem {
 	return []cmdItem{
-		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { m.openCompose(false, false); return m, nil }},
+		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) {
+			m.thread = mail.Thread{}
+			m.openCompose(false, false)
+			return m, nil
+		}},
 		{"search", "/", "find", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlaySearch; return m, nil }},
 		{"shortcuts", "?", "help", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayHelp; return m, nil }},
 		{"undo", "z", "unsend", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m, m.undoCmd() }},
@@ -116,11 +120,16 @@ func (m Model) viewCommand() string {
 	b.WriteString(m.styles.Accent.Render("> " + m.cmdQuery))
 	b.WriteString("\n")
 	items := m.filteredCommands()
+	textW, textH, _ := m.helpBox()
+	limit := textH - 2
+	if limit < 1 {
+		limit = 1
+	}
 	for i, a := range items {
-		if i > 12 {
+		if i >= limit {
 			break
 		}
-		line := pad(a.name, 22) + a.keys
+		line := clipCols(pad(a.name, 22)+a.keys, max(1, textW-2))
 		if i == m.cmdIdx {
 			b.WriteString(m.styles.RowActive.Render(line))
 		} else {

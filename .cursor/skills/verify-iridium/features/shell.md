@@ -28,13 +28,13 @@ sleep 0.4
 
 ### Mouse click opens a thread
 
-SGR press/release at 1-based column 5, row 3 (header is row 1; first list row is row 2 — use row 3 if the first data row sits there):
+SGR press/release at 1-based column 5, row 2 (header is row 1; Ada Lovelace is row 2):
 
 ```bash
 "$SCRIPTS/start.sh"
 session="$(cat "${IRIDIUM_EVIDENCE_DIR:-/opt/cursor/artifacts/verify-iridium}/session.name")"
-tmux send-keys -t "$session" -l $'\033[<0;5;3M'
-tmux send-keys -t "$session" -l $'\033[<0;5;3m'
+tmux send-keys -t "$session" -l $'\033[<0;5;2M'
+tmux send-keys -t "$session" -l $'\033[<0;5;2m'
 sleep 0.2
 "$SCRIPTS/snap.sh" after-click     # Notes from Tuesday
 ```

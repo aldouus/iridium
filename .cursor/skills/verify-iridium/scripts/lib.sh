@@ -29,7 +29,8 @@ IRIDIUM_REV_FILE="${IRIDIUM_REV_FILE:-$IRIDIUM_EVIDENCE_DIR/iridium.rev}"
 IRIDIUM_SESSION_FILE="${IRIDIUM_SESSION_FILE:-$IRIDIUM_EVIDENCE_DIR/session.name}"
 IRIDIUM_COLS="${IRIDIUM_COLS:-100}"
 IRIDIUM_ROWS="${IRIDIUM_ROWS:-32}"
-IRIDIUM_READY_DEFAULT="Ada Lovelace"
+IRIDIUM_READY_DEFAULT="Important"
+IRIDIUM_READY_TRIES="${IRIDIUM_READY_TRIES:-100}"
 
 export PATH="/usr/local/go/bin:/usr/local/bin:${PATH}"
 
@@ -66,7 +67,7 @@ iridium_build() {
 
 iridium_wait_for() {
   local needle="${1:?needle}"
-  local tries="${2:-40}"
+  local tries="${2:-$IRIDIUM_READY_TRIES}"
   local session pane
   session="$(iridium_session)"
   while ((tries-- > 0)); do
@@ -77,6 +78,22 @@ iridium_wait_for() {
     sleep 0.15
   done
   echo "ready string not found: $needle" >&2
+  tmux capture-pane -t "$session" -p >&2 || true
+  return 1
+}
+
+iridium_wait_ready() {
+  local tries="${1:-$IRIDIUM_READY_TRIES}"
+  local session pane
+  session="$(iridium_session)"
+  while ((tries-- > 0)); do
+    pane="$(tmux capture-pane -t "$session" -p 2>/dev/null || true)"
+    if [[ "$pane" == *"Important"* || "$pane" == *"Loading list"* ]]; then
+      return 0
+    fi
+    sleep 0.15
+  done
+  echo "ready string not found: Important or Loading list" >&2
   tmux capture-pane -t "$session" -p >&2 || true
   return 1
 }

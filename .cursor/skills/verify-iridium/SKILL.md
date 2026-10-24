@@ -23,20 +23,18 @@ Evidence defaults to `/opt/cursor/artifacts/verify-iridium` (`IRIDIUM_EVIDENCE_D
 
 Build once per drive, then give each drive its own tmux session with a fixed size (100×32). `--demo` opens the sample **inbox** (Important / Ada Lovelace). Sign-in is only for a real Gmail start without a token.
 
-Ready string on a fresh `--demo` session:
-
-`Ada Lovelace`
+Ready string on a fresh `--demo` session is `Important` or `Loading list` (the inbox follows; Ada Lovelace is the first sender once the list arrives).
 
 ```bash
 "$SCRIPTS/start.sh"
-# prints session=… ready=Ada Lovelace evidence=…
+# prints session=… ready=Important evidence=…
 ```
 
 What it does:
 
 1. `go build -o /tmp/iridium-verify/bin/iridium ./cmd/iridium` from `cli/` (artifacts mounts are often `noexec`; do not put the binary there). Stamps `$IRIDIUM_EVIDENCE_DIR/iridium.rev` with `git rev-parse HEAD`. Override with `IRIDIUM_BIN`.
-2. `tmux new-session -d -s iridium-verify-<ts>-<pid> -x 100 -y 32 "exec $BIN --demo"`. Sets `IRIDIUM_CONFIG_DIR` to `$IRIDIUM_EVIDENCE_DIR/config` unless already set.
-3. Waits until `tmux capture-pane -p` contains `Ada Lovelace`.
+2. `tmux new-session -d -s iridium-verify-<ts>-<pid> -x 100 -y 32 "exec $BIN --demo"`. Sets `IRIDIUM_CONFIG_DIR` to `$IRIDIUM_EVIDENCE_DIR/config` unless already set. Passes `IRIDIUM_THEME` and `IRIDIUM_THEME_FILE` through.
+3. Waits until `tmux capture-pane -p` contains `Important` or `Loading list` (about 15s). On failure it kills the session it created.
 4. Writes the session name to `$IRIDIUM_EVIDENCE_DIR/session.name`.
 
 To keep a shell after the process exits (quit / panic / SIGTERM proof):

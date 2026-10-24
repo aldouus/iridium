@@ -20,6 +20,8 @@ tmux_env=(
   -e "IRIDIUM_LOAD_DELAY=${IRIDIUM_LOAD_DELAY:-}"
   -e "IRIDIUM_FORCE_LOAD_ERR=${IRIDIUM_FORCE_LOAD_ERR:-}"
   -e "IRIDIUM_FORCE_PANIC=${IRIDIUM_FORCE_PANIC:-}"
+  -e "IRIDIUM_THEME=${IRIDIUM_THEME:-}"
+  -e "IRIDIUM_THEME_FILE=${IRIDIUM_THEME_FILE:-}"
   -e "NO_COLOR=${NO_COLOR:-}"
 )
 
@@ -34,7 +36,10 @@ else
     "exec '$IRIDIUM_BIN' --demo"
 fi
 
-iridium_wait_for "$IRIDIUM_READY_DEFAULT"
+if ! iridium_wait_ready; then
+  tmux kill-session -t "$session" >/dev/null 2>&1 || true
+  exit 1
+fi
 printf '%s\n' "$IRIDIUM_READY_DEFAULT" >"$dest/ready.expect"
 echo "session=$session"
 echo "ready=$IRIDIUM_READY_DEFAULT"

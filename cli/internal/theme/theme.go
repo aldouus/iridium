@@ -164,7 +164,7 @@ func (t Theme) Styles() Styles {
 		Button:    lipgloss.NewStyle().Foreground(t.PageBg).Background(t.Accent).Bold(true).Padding(0, 2),
 		ButtonIdle: lipgloss.NewStyle().Foreground(t.Accent).Border(lipgloss.NormalBorder()).
 			BorderForeground(t.Accent).Padding(0, 2),
-		Unread: lipgloss.NewStyle().Foreground(t.Accent),
+		Unread: lipgloss.NewStyle().Foreground(t.Accent).Padding(0, 1),
 		Help:   lipgloss.NewStyle().Foreground(t.Dim),
 	}
 }

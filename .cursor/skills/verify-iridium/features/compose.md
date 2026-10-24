@@ -21,14 +21,16 @@ SCRIPTS=.cursor/skills/verify-iridium/scripts
 "$SCRIPTS/send.sh" Enter            # thread
 "$SCRIPTS/send.sh" Enter            # reply-all
 "$SCRIPTS/snap.sh" reply-all        # Reply all, To  Ada Lovelace, you@local
-"$SCRIPTS/send.sh" Escape           # discard (clears draft.json)
+"$SCRIPTS/send.sh" '?'              # typed into the body; does not open shortcuts
+"$SCRIPTS/snap.sh" compose-question # body contains ?; pane has no shortcuts overlay
+"$SCRIPTS/send.sh" Escape           # discard matching draft.json only
 ```
 
 Sending from tmux is unreliable (`ctrl+enter` / `ctrl+shift+enter`). Prefer asserting the compose chrome, then Escape. If you must send, try `send.sh C-Enter` and look for status `sent`; do not treat a failed send-key as a product bug without a local Bubble Tea `ctrl+enter` check.
 
 ## Gotchas
 
-- Compose captures most keys for the textarea; `?` and `ctrl+k` do not open overlays here. `q` types a letter; it does not quit.
+- `?` in compose is inserted into the body. It does not open shortcuts. `ctrl+k` does not open the palette. `q` types a letter; it does not quit.
 - Demo send has **no file side effect**. Assert on-screen `sent` or, in unit tests only, `Memory.Last`.
 - New message (`c` from the list) cannot set To/Subject in the UI today.
 - `start.sh` points `IRIDIUM_CONFIG_DIR` at the evidence `config/` directory so drafts stay isolated.
