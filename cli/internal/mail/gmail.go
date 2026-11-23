@@ -39,39 +39,16 @@ func NewGmail(token string) *Gmail {
 }
 
 func (g *Gmail) List(ctx context.Context, split Split) ([]Thread, error) {
-	q := g.splitQ[split]
-	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads?"+url.Values{
-		"q":          {q},
-		"maxResults": {"50"},
-	}.Encode())
+	out, err := g.listQuery(ctx, g.splitQ[split], 50)
 	if err != nil {
 		return nil, err
 	}
-	var list struct {
-		Threads []struct {
-			ID      string `json:"id"`
-			Snippet string `json:"snippet"`
-		} `json:"threads"`
-	}
-	if err := json.Unmarshal(raw, &list); err != nil {
-		return nil, err
-	}
-	out := make([]Thread, 0, len(list.Threads))
-	meta := url.Values{"format": {"metadata"}}
-	for _, h := range []string{"From", "To", "Cc", "Subject", "Reply-To"} {
-		meta.Add("metadataHeaders", h)
-	}
-	for _, t := range list.Threads {
-		raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads/"+url.PathEscape(t.ID)+"?"+meta.Encode())
-		th, decErr := DecodeThread(raw)
-		if err != nil || decErr != nil {
-			th = Thread{ID: t.ID, Snippet: t.Snippet}
+	labels := labelsFor(split)
+	for i := range out {
+		out[i].Split = split
+		if out[i].Subject == "" && len(out[i].Labels) == 0 {
+			out[i].Labels = append([]string(nil), labels...)
 		}
-		if th.Snippet == "" {
-			th.Snippet = t.Snippet
-		}
-		th.Split = split
-		out = append(out, th)
 	}
 	return out, nil
 }

@@ -69,6 +69,9 @@ func DecodeThread(raw []byte) (Thread, error) {
 		body.WriteString(text)
 		th.Attachments = append(th.Attachments, atts...)
 		if i == len(doc.Messages)-1 {
+			th.LastAPIID = m.ID
+			th.ListUnsub = gHeader(m.Payload.Headers, "List-Unsubscribe")
+			th.ListUnsubPost = gHeader(m.Payload.Headers, "List-Unsubscribe-Post")
 			th.LastFrom = from
 			th.LastTo = to
 			th.LastCc = cc

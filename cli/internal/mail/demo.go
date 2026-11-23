@@ -32,6 +32,18 @@ func (m *Memory) snapshot() {
 }
 
 func (m *Memory) List(_ context.Context, split Split) ([]Thread, error) {
+	if split == Calendar {
+		return []Thread{{
+			ID: "cal:demo", Sender: "tomorrow 09:00", Subject: "Standup", Snippet: "Room 4",
+			Body: "Standup\ntomorrow 09:00\nRoom 4", Split: Calendar,
+		}}, nil
+	}
+	if split == Chat {
+		return []Thread{{
+			ID: "chat:spaces/demo", Sender: "Team", Subject: "shipping today", Snippet: "shipping today",
+			Body: "Team\n\nshipping today", Split: Chat,
+		}}, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
@@ -152,6 +164,36 @@ func (m *Memory) Send(_ context.Context, req SendReq) error {
 
 func (m *Memory) Account(context.Context) (string, []Alias, error) {
 	return "you@local", []Alias{{Email: "you@local", Name: "You", Default: true, Primary: true}}, nil
+}
+
+func (m *Memory) Query(_ context.Context, q string) ([]Thread, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q = strings.ToLower(strings.TrimSpace(q))
+	var out []Thread
+	for _, t := range m.threads {
+		blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet + " " + t.Body)
+		if q == "" || strings.Contains(blob, q) {
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+func (m *Memory) ApplyLabel(_ context.Context, id, name, mode string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, t := range m.threads {
+		if t.ID == id {
+			m.threads[i] = Relabel(t, name, mode)
+			return nil
+		}
+	}
+	return fmt.Errorf("not found")
+}
+
+func (m *Memory) Unsubscribe(ctx context.Context, id string) error {
+	return m.Modify(ctx, id, ActDone)
 }
 
 func (m *Memory) Undo(_ context.Context) error {

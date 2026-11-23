@@ -188,3 +188,29 @@ type Switcher interface {
 type Drafter interface {
 	AutoDraft(ctx context.Context, threadID string) error
 }
+
+// Labeler adds, removes, moves, or clears a Gmail label. mode is add, remove, move, or clear.
+type Labeler interface {
+	ApplyLabel(ctx context.Context, threadID, name, mode string) error
+}
+
+// Unsubscriber runs Gmail's unsubscribe, then one-click List-Unsubscribe.
+type Unsubscriber interface {
+	Unsubscribe(ctx context.Context, threadID string) error
+}
+
+// Querier runs a Gmail search query.
+type Querier interface {
+	Query(ctx context.Context, q string) ([]Thread, error)
+}
+
+// Scheduler stores a message on the backend until send_at.
+type Scheduler interface {
+	Schedule(ctx context.Context, threadID string, at time.Time, raw []byte) error
+}
+
+// SnippetBook is the account's saved replies.
+type SnippetBook interface {
+	Snippets(ctx context.Context) ([]Snippet, error)
+	SaveSnippet(ctx context.Context, name, body string) error
+}

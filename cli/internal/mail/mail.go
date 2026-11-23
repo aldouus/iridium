@@ -21,6 +21,8 @@ const (
 	SpamBox   Split = "spam"
 	TrashBox  Split = "trash"
 	All       Split = "all"
+	Calendar  Split = "calendar"
+	Chat      Split = "chat"
 )
 
 type Thread struct {
@@ -50,9 +52,12 @@ type Thread struct {
 	MessageID  string
 	References string
 
-	Attachments []Attachment
-	Labels      []string
-	ReminderID  string
+	Attachments   []Attachment
+	Labels        []string
+	ReminderID    string
+	LastAPIID     string
+	ListUnsub     string
+	ListUnsubPost string
 }
 
 // Attachment is a MIME part. Inline images are placed in the HTML body.
@@ -82,6 +87,8 @@ type SendReq struct {
 	InReplyTo   string
 	References  string
 	Attachments []Attachment
+	PixelURL    string
+	Links       map[string]string
 }
 
 // Accounter is implemented by stores that know the signed-in mailbox.

@@ -195,7 +195,7 @@ func hasWordPrefix(s, p string) bool {
 // other files are multipart/mixed. Plain text always has an HTML alternative.
 func BuildRaw(req SendReq) ([]byte, error) {
 	inline, files := splitFiles(req.Attachments)
-	altBody, altType, err := writeAlternative(req.Body, htmlBody(req.Body, inline))
+	altBody, altType, err := writeAlternative(req.Body, ApplyTracking(htmlBody(req.Body, inline), req.PixelURL, req.Links))
 	if err != nil {
 		return nil, err
 	}
