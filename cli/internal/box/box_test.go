@@ -16,6 +16,7 @@ type fakeSync struct {
 	pull    Pull
 	pushed  []Op
 	reminds int
+	search  []mail.Thread
 }
 
 func (f *fakeSync) Pull(context.Context, string) (Pull, error) {
@@ -54,6 +55,10 @@ func (f *fakeSync) Remind(context.Context, string, time.Time) (string, error) {
 }
 
 func (f *fakeSync) CancelRemind(context.Context, string) error { return nil }
+
+func (f *fakeSync) Search(context.Context, string) ([]mail.Thread, error) {
+	return f.search, nil
+}
 
 func inbox() mail.Thread {
 	return mail.Thread{ID: "t1", Subject: "Hello", Labels: []string{"INBOX", "UNREAD"}, Snippet: "hi"}
@@ -155,4 +160,54 @@ func contains(labels []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestApplyLabelQueuesAndRelabels(t *testing.T) {
+	f := &fakeSync{pull: Pull{History: "1", Threads: []mail.Thread{inbox()}}}
+	b, err := NewMemory(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := b.List(ctx, mail.Important); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.ApplyLabel(ctx, "t1", "News", "move"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.pushed) != 1 || f.pushed[0].Kind != "label" || string(f.pushed[0].Action) != "move" || f.pushed[0].Add[0] != "News" {
+		t.Fatalf("%+v", f.pushed)
+	}
+	th, err := b.Get(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range th.Labels {
+		if l == "name:news" || l == "INBOX" {
+			if l == "INBOX" {
+				t.Fatalf("inbox still on %+v", th.Labels)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("labels %+v", th.Labels)
+	}
+}
+
+func TestQuerySavesGmailResults(t *testing.T) {
+	f := &fakeSync{search: []mail.Thread{{ID: "q1", Subject: "needle", Snippet: "hay", Labels: []string{"INBOX", "UNREAD"}}}}
+	b, err := NewMemory(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.Query(context.Background(), "needle")
+	if err != nil || len(got) != 1 || got[0].Subject != "needle" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	th, err := b.Get(context.Background(), "q1")
+	if err != nil || th.Subject != "needle" {
+		t.Fatalf("%v %+v", err, th)
+	}
 }

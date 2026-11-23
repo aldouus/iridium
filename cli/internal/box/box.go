@@ -217,6 +217,9 @@ func (b *Box) Next(ctx context.Context) (mail.Wake, error) {
 }
 
 func (b *Box) List(ctx context.Context, split mail.Split) ([]mail.Thread, error) {
+	if split == mail.Calendar || split == mail.Chat {
+		return b.sideList(ctx, split)
+	}
 	b.releaseDue(ctx)
 	err := b.sync(ctx, false)
 	rows := b.all()
@@ -234,6 +237,9 @@ func (b *Box) List(ctx context.Context, split mail.Split) ([]mail.Thread, error)
 }
 
 func (b *Box) Get(ctx context.Context, id string) (mail.Thread, error) {
+	if sideID(id) {
+		return mail.Thread{}, fmt.Errorf("not a message")
+	}
 	th, full, ok := b.load(id)
 	if b.syncer != nil && (!ok || !full) {
 		remote, err := b.syncer.Hydrate(ctx, id)
@@ -281,6 +287,9 @@ func (b *Box) Modify(ctx context.Context, id string, act mail.Action) error {
 func (b *Box) Send(ctx context.Context, req mail.SendReq) error {
 	if strings.TrimSpace(req.To) == "" && !req.Draft {
 		return fmt.Errorf("need a recipient")
+	}
+	if !req.Draft {
+		b.prepareSend(ctx, &req)
 	}
 	localID := fmt.Sprintf("local-%d", time.Now().UnixNano())
 	th := mail.Thread{

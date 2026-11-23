@@ -91,6 +91,12 @@ func (g *GmailSync) Push(ctx context.Context, op Op) error {
 		return gm.Send(ctx, op.Send)
 	case "labels":
 		return gm.ModifyLabels(ctx, op.Thread, op.Add, op.Remove)
+	case "label":
+		name := ""
+		if len(op.Add) > 0 {
+			name = op.Add[0]
+		}
+		return gm.ApplyLabel(ctx, op.Thread, name, string(op.Action))
 	default:
 		return gm.Modify(ctx, op.Thread, op.Action)
 	}
@@ -110,4 +116,36 @@ func (g *GmailSync) Remind(ctx context.Context, threadID string, at time.Time) (
 
 func (g *GmailSync) CancelRemind(ctx context.Context, id string) error {
 	return g.Session.CancelRemind(ctx, id)
+}
+
+func (g *GmailSync) Search(ctx context.Context, q string) ([]mail.Thread, error) {
+	gm, err := g.gmail(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gm.Search(ctx, q)
+}
+
+func (g *GmailSync) Unsubscribe(ctx context.Context, threadID string) error {
+	gm, err := g.gmail(ctx)
+	if err != nil {
+		return err
+	}
+	return gm.UnsubscribeThread(ctx, threadID)
+}
+
+func (g *GmailSync) Events(ctx context.Context) ([]mail.Thread, error) {
+	gm, err := g.gmail(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gm.Events(ctx)
+}
+
+func (g *GmailSync) Spaces(ctx context.Context) ([]mail.Thread, error) {
+	gm, err := g.gmail(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return gm.Spaces(ctx)
 }
