@@ -66,13 +66,22 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		return m.handleCommand(msg, k)
 	case overlaySearch:
 		if k == keys.Back {
+			remote := m.searchRemote
 			m.overlay = overlayNone
 			m.searchQ = ""
+			m.searchRemote = false
+			if remote {
+				return m, m.loadList
+			}
 			return m, nil
 		}
 		if k == keys.Open {
+			q := strings.TrimSpace(m.searchQ)
 			m.overlay = overlayNone
-			return m, nil
+			if q == "" {
+				return m, nil
+			}
+			return m, m.searchCmd(q)
 		}
 		if k == "backspace" {
 			if m.searchQ != "" {
@@ -81,6 +90,7 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if len(msg.Runes) == 1 && msg.Type == tea.KeyRunes {
+			m.searchRemote = false
 			m.searchQ += string(msg.Runes)
 		}
 		return m, nil
@@ -90,9 +100,11 @@ func (m Model) handleOverlay(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if k == keys.Open {
+			text := strings.TrimSpace(m.prompt)
+			to := m.promptTo
 			m.overlay = overlayNone
-			m.status = m.promptTo + " " + m.prompt
-			return m, nil
+			m.prompt = ""
+			return m.submitPrompt(to, text)
 		}
 		if k == "backspace" && m.prompt != "" {
 			m.prompt = m.prompt[:len(m.prompt)-1]
@@ -124,6 +136,8 @@ func (m Model) handleGo(k string) (tea.Model, tea.Cmd) {
 		keys.GoAll:       mail.All,
 		keys.GoSpam:      mail.SpamBox,
 		keys.GoTrash:     mail.TrashBox,
+		keys.GoCalendar:  mail.Calendar,
+		keys.GoChat:      mail.Chat,
 	}
 	if split, ok := dest[k]; ok {
 		return m.goSplit(split)
@@ -177,6 +191,13 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		return m.goSplit(mail.Other)
 	case keys.Open:
 		if cur := m.current(); cur != nil {
+			if strings.HasPrefix(cur.ID, "cal:") || strings.HasPrefix(cur.ID, "chat:") {
+				m.thread = *cur
+				m.vp.SetContent(threadBody(*cur))
+				m.vp.GotoTop()
+				m.screen = screenThread
+				return m, nil
+			}
 			return m, m.loadThread(cur.ID)
 		}
 	case keys.Go:
@@ -201,7 +222,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Remind:
 		return m.act(mail.ActRemind)
 	case keys.Unsubscribe:
-		return m.act(mail.ActUnsub)
+		return m.unsubscribe()
 	case keys.Undo:
 		return m, m.undoCmd()
 	case keys.Search:
@@ -210,8 +231,14 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		return m, m.openCompose(composeNew)
 	case keys.Label:
 		return m.openPrompt("label")
-	case keys.RemoveLabel, keys.RemoveNext, keys.RemovePrev, keys.RemoveAll:
-		m.status = "label removed"
+	case keys.RemoveLabel:
+		return m.removeLabel(0)
+	case keys.RemoveNext:
+		return m.removeLabel(1)
+	case keys.RemovePrev:
+		return m.removeLabel(-1)
+	case keys.RemoveAll:
+		return m.labelIDs(m.targetIDs(), "", "clear")
 	case keys.Move:
 		return m.openPrompt("move")
 	case keys.FilterUnread:
@@ -221,11 +248,16 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.FilterImp:
 		return m.toggleFilter("important")
 	case keys.FilterNoReply:
-		m.status = "no reply"
+		return m.toggleFilter("noreply")
 	case keys.Back:
+		remote := m.searchRemote
 		m.selected = map[string]bool{}
 		m.searchQ = ""
+		m.searchRemote = false
 		m.filter = ""
+		if remote {
+			return m, m.loadList
+		}
 	}
 	return m, nil
 }
@@ -268,6 +300,10 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		return m.openPrompt("label")
 	case keys.Move:
 		return m.openPrompt("move")
+	case keys.RemoveLabel:
+		return m.removeLabel(0)
+	case keys.RemoveAll:
+		return m.labelIDs(m.targetIDs(), "", "clear")
 	case keys.Go:
 		m.gChord = true
 		return m, nil
@@ -311,6 +347,12 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 	}
 	if k == keys.SaveDraft {
 		return m.submit(false, true)
+	}
+	if k == keys.Schedule {
+		return m.openPrompt("schedule")
+	}
+	if k == keys.Snippet {
+		return m.openPrompt("snippet")
 	}
 	if k == keys.CycleFrom {
 		m.cycleFrom()

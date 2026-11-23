@@ -43,6 +43,8 @@ go muted         g m
 go spam          g !
 go trash         g #
 go all           g a
+go calendar      g c
+go chat          g k
 filter unread    shift+u
 filter starred   shift+s
 filter important shift+i
@@ -52,6 +54,8 @@ quit             ctrl+c
 send             ctrl+enter
 send + done      ctrl+shift+enter
 save draft       ctrl+s
+schedule send    ctrl+shift+s
+insert snippet   ctrl+t
 cycle from       ctrl+f
 paste image      ctrl+v
 drop attachment  ctrl+x

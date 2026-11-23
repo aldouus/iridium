@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -95,6 +96,8 @@ type Model struct {
 	prev         screen
 	lastID       string
 	lastAct      mail.Action
+	activeLabel  string
+	searchRemote bool
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -119,9 +122,19 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 
 func (m Model) Init() tea.Cmd {
 	if m.screen == screenList {
-		return tea.Batch(m.loadList, m.waitWake())
+		return tea.Batch(m.loadList, m.waitWake(), m.poll())
 	}
 	return nil
+}
+
+func (m Model) poll() tea.Cmd {
+	if m.cfg.Demo || m.store == nil {
+		return nil
+	}
+	if _, ok := m.store.(mail.Waker); !ok {
+		return nil
+	}
+	return tea.Tick(45*time.Second, func(time.Time) tea.Msg { return pollMsg{} })
 }
 
 type listMsg struct {
@@ -141,6 +154,19 @@ type authMsg struct {
 
 type statusMsg string
 
+type pollMsg struct{}
+
+type searchedMsg struct {
+	threads []mail.Thread
+	err     error
+	q       string
+}
+
+type snippetMsg struct {
+	text string
+	err  error
+}
+
 type accountMsg struct {
 	email   string
 	aliases []mail.Alias
@@ -158,7 +184,7 @@ func (m Model) loadList() tea.Msg {
 	if m.store == nil {
 		return listMsg{}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	list, err := m.store.List(ctx, m.split)
 	return listMsg{threads: list, err: err}
@@ -270,7 +296,10 @@ func (m Model) visible() []mail.Thread {
 		if m.filter == "important" && t.Split != mail.Important {
 			continue
 		}
-		if q != "" {
+		if m.filter == "noreply" && !mail.AwaitingReply(t, m.selfAddrs()) {
+			continue
+		}
+		if q != "" && !m.searchRemote {
 			blob := strings.ToLower(t.Sender + " " + t.Subject + " " + t.Snippet)
 			if !strings.Contains(blob, q) {
 				continue
@@ -338,8 +367,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = msg.store
 		m.screen = screenList
-		return m, tea.Batch(m.loadList, m.waitWake())
+		return m, tea.Batch(m.loadList, m.waitWake(), m.poll())
+	case pollMsg:
+		return m, tea.Batch(m.loadList, m.poll())
 	case mail.Wake:
+		if msg.Type == "open.recorded" {
+			m.status = "opened"
+		}
 		cmds := []tea.Cmd{m.loadList, m.waitWake()}
 		if msg.Type == "reminder.fired" && msg.ThreadID != "" && m.store != nil {
 			id := msg.ThreadID
@@ -353,6 +387,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			})
 		}
 		return m, tea.Batch(cmds...)
+	case searchedMsg:
+		if msg.err != nil {
+			m.err = msg.err.Error()
+			m.searchRemote = false
+			return m, nil
+		}
+		m.list = msg.threads
+		m.searchQ = msg.q
+		m.searchRemote = true
+		m.cursor = 0
+		m.err = ""
+		m.status = fmt.Sprintf("%d results", len(msg.threads))
+		return m, nil
+	case snippetMsg:
+		if m.screen != screenCompose {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.status = msg.err.Error()
+			return m, nil
+		}
+		m.insertText(msg.text)
+		m.status = "snippet"
+		return m, nil
 	case statusMsg:
 		m.status = string(msg)
 		if m.screen != screenCompose {

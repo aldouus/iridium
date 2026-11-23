@@ -30,7 +30,7 @@ func commandItems() []cmdItem {
 		{"trash", "#", "delete", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActTrash) }},
 		{"spam", "!", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActSpam) }},
 		{"mute", "shift+m", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActMute) }},
-		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUnsub) }},
+		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.unsubscribe() }},
 		{"label", "l", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("label") }},
 		{"move", "v", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("move") }},
 		{"reply all", "enter", "", func(m Model) (tea.Model, tea.Cmd) {
@@ -56,6 +56,32 @@ func commandItems() []cmdItem {
 		{"go all", "g a", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.All) }},
 		{"go spam", "g !", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.SpamBox) }},
 		{"go trash", "g #", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.TrashBox) }},
+		{"go calendar", "g c", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.Calendar) }},
+		{"go chat", "g k", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.Chat) }},
+		{"schedule send", "", "later", func(m Model) (tea.Model, tea.Cmd) {
+			if m.screen != screenCompose {
+				m.overlay = overlayNone
+				m.status = "open a message first"
+				return m, nil
+			}
+			return m.openPrompt("schedule")
+		}},
+		{"insert snippet", "ctrl+t", "", func(m Model) (tea.Model, tea.Cmd) {
+			if m.screen != screenCompose {
+				m.overlay = overlayNone
+				m.status = "open a message first"
+				return m, nil
+			}
+			return m.openPrompt("snippet")
+		}},
+		{"save snippet", "", "", func(m Model) (tea.Model, tea.Cmd) {
+			if m.screen != screenCompose {
+				m.overlay = overlayNone
+				m.status = "open a message first"
+				return m, nil
+			}
+			return m.openPrompt("save snippet")
+		}},
 	}
 }
 
