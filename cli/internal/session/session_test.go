@@ -83,3 +83,46 @@ func TestLoginKeepsOnlyTheSession(t *testing.T) {
 		t.Fatalf("access %s %v", access, err)
 	}
 }
+
+func TestScheduleSnippetAndTrack(t *testing.T) {
+	var got map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/outbox", func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("/v1/snippets", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"snippets": []map[string]string{{"id": "1", "name": "thanks", "body_html": "<p>Thanks</p>"}}})
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	})
+	mux.HandleFunc("/v1/opens/tokens", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Target string `json:"target_url"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewEncoder(w).Encode(map[string]string{"pixel_path": "/o/p", "link_path": "/c/c"})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	s := &Session{Backend: srv.URL, Token: "sess", Account: "a@x.com"}
+	at := time.Unix(1_900_000_000, 0)
+	if err := s.Schedule(context.Background(), "thr", at, []byte("Subject: hi\r\n\r\nbody")); err != nil {
+		t.Fatal(err)
+	}
+	if got["thread_id"] != "thr" || got["raw"] == "" || int64(got["send_at"].(float64)) != at.Unix() {
+		t.Fatalf("%v", got)
+	}
+	sn, err := s.Snippets(context.Background())
+	if err != nil || len(sn) != 1 || sn[0].Name != "thanks" || sn[0].Body != "<p>Thanks</p>" {
+		t.Fatalf("%v %+v", err, sn)
+	}
+	pixel, link, err := s.Track(context.Background(), "m", "thr", "b@x.com", "https://ex.test")
+	if err != nil || pixel != srv.URL+"/o/p" || link != srv.URL+"/c/c" {
+		t.Fatalf("%s %s %v", pixel, link, err)
+	}
+}

@@ -201,6 +201,74 @@ func (s *Session) CancelRemind(ctx context.Context, id string) error {
 	return s.do(ctx, http.MethodDelete, "/v1/reminders/"+url.PathEscape(id), nil, nil)
 }
 
+func (s *Session) Schedule(ctx context.Context, threadID string, at time.Time, raw []byte) error {
+	if threadID == "" {
+		threadID = "new"
+	}
+	return s.post(ctx, "/v1/outbox", map[string]any{
+		"thread_id": threadID,
+		"send_at":   at.Unix(),
+		"raw":       string(raw),
+	}, nil)
+}
+
+func (s *Session) Track(ctx context.Context, messageID, threadID, recipient, target string) (pixel, link string, err error) {
+	if messageID == "" {
+		messageID = threadID
+	}
+	if messageID == "" {
+		messageID = "new"
+	}
+	body := map[string]string{
+		"message_id": messageID,
+		"thread_id":  threadID,
+		"recipient":  recipient,
+	}
+	if target != "" {
+		body["target_url"] = target
+	}
+	var out struct {
+		PixelPath string `json:"pixel_path"`
+		LinkPath  string `json:"link_path"`
+	}
+	if err := s.post(ctx, "/v1/opens/tokens", body, &out); err != nil {
+		return "", "", err
+	}
+	base := strings.TrimRight(s.Backend, "/")
+	if out.PixelPath != "" {
+		pixel = base + out.PixelPath
+	}
+	if target != "" && out.LinkPath != "" {
+		link = base + out.LinkPath
+	}
+	return pixel, link, nil
+}
+
+func (s *Session) Snippets(ctx context.Context) ([]mail.Snippet, error) {
+	var out struct {
+		Snippets []struct {
+			ID       string `json:"id"`
+			Name     string `json:"name"`
+			BodyHTML string `json:"body_html"`
+		} `json:"snippets"`
+	}
+	if err := s.get(ctx, "/v1/snippets", &out); err != nil {
+		return nil, err
+	}
+	got := make([]mail.Snippet, 0, len(out.Snippets))
+	for _, sn := range out.Snippets {
+		got = append(got, mail.Snippet{ID: sn.ID, Name: sn.Name, Body: sn.BodyHTML})
+	}
+	return got, nil
+}
+
+func (s *Session) SaveSnippet(ctx context.Context, name, body string) error {
+	return s.post(ctx, "/v1/snippets", map[string]string{
+		"name":      name,
+		"body_html": body,
+	}, nil)
+}
+
 func (s *Session) AutoDraft(ctx context.Context, threadID string) error {
 	return s.post(ctx, "/v1/auto-drafts/refresh", map[string]string{
 		"thread_id": threadID,
