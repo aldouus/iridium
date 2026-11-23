@@ -14,10 +14,12 @@ import (
 type stubMail struct {
 	sends  int
 	drafts int
+	thread string
 }
 
-func (s *stubMail) SendRaw(context.Context, string, string) error {
+func (s *stubMail) SendRaw(_ context.Context, _, _ string, threadID string) error {
 	s.sends++
+	s.thread = threadID
 	return nil
 }
 
@@ -73,7 +75,7 @@ func TestTickSendsRawAndCreatesDraft(t *testing.T) {
 	st.PutAutoDraft(domain.AutoDraft{AccountID: "a@x.com", ThreadID: "t", State: "pending", Type: "response"})
 	w.Tick(context.Background(), time.Unix(10, 0))
 
-	if mail.sends != 1 || mail.drafts != 1 {
+	if mail.sends != 1 || mail.drafts != 1 || mail.thread != "t" {
 		t.Fatalf("mail %+v", mail)
 	}
 	if st.ListOutbox("a@x.com")[0].State != "sent" {

@@ -12,7 +12,7 @@ import (
 )
 
 type Mailer interface {
-	SendRaw(ctx context.Context, accessToken, raw string) error
+	SendRaw(ctx context.Context, accessToken, raw, threadID string) error
 	CreateDraft(ctx context.Context, accessToken, threadID, raw string) (string, error)
 }
 
@@ -76,7 +76,7 @@ func (w *Worker) Tick(ctx context.Context, now time.Time) {
 func (w *Worker) processOutbox(ctx context.Context, item domain.OutboxItem) {
 	if item.Raw != "" {
 		if tok, ok := w.access(ctx, item.AccountID); ok {
-			if err := w.Mail.SendRaw(ctx, tok, item.Raw); err != nil {
+			if err := w.Mail.SendRaw(ctx, tok, item.Raw, item.ThreadID); err != nil {
 				item.State = "failed"
 				w.Store.PutOutbox(item)
 				return

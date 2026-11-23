@@ -20,10 +20,12 @@ func New() *Client {
 	return &Client{HTTP: &http.Client{Timeout: 20 * time.Second}}
 }
 
-func (c *Client) SendRaw(ctx context.Context, accessToken, raw string) error {
-	_, err := c.do(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", accessToken, map[string]string{
-		"raw": encodeRaw(raw),
-	})
+func (c *Client) SendRaw(ctx context.Context, accessToken, raw, threadID string) error {
+	body := map[string]string{"raw": encodeRaw(raw)}
+	if threadID != "" && threadID != "new" {
+		body["threadId"] = threadID
+	}
+	_, err := c.do(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", accessToken, body)
 	return err
 }
 
