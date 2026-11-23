@@ -117,3 +117,16 @@ Failed send/draft jobs are marked `failed` so they do not retry forever.
 | GET | `/o/:token` pixel |
 | GET/POST | `/c/:token` click (302 to `target_url`) |
 | POST | `/gmail/pubsub` |
+
+## Deploy
+
+The process has to stay up: reminders, scheduled mail, and the websocket all run in this binary, and `mail.db` is a file. One Fly machine with a volume matches that.
+
+```bash
+fly volumes create iridium_data --region iad --size 1
+fly secrets set MAIL_SESSION_SECRET=... GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=... MAIL_DATA_KEY=...
+# optional push: MAIL_PUBSUB_TOPIC=projects/.../topics/... MAIL_PUBSUB_TOKEN=...
+fly deploy
+```
+
+`fly.toml` keeps the machine running and mounts the volume at `/data`. The CLI is the client (`IRIDIUM_BACKEND=https://<app>.fly.dev`). Sign-in uses a loopback redirect, so there is no separate web app. Set `MAIL_APP_ORIGIN` only if something other than the CLI starts OAuth. Tracking pixels and click links use that same backend origin, which recipients can reach only when it is public.
