@@ -134,9 +134,9 @@ func placeholders(id uint32, cols, rows int) string {
 	b := byte(id)
 	hi := int((id >> 24) & 0xff)
 	var bld strings.Builder
-	for row := 0; row < rows; row++ {
+	for row := range rows {
 		fmt.Fprintf(&bld, "\x1b[38;2;%d;%d;%dm", r, g, b)
-		for col := 0; col < cols; col++ {
+		for col := range cols {
 			bld.WriteRune(kitty.Placeholder)
 			bld.WriteRune(kitty.Diacritic(row))
 			bld.WriteRune(kitty.Diacritic(col))
