@@ -5,8 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/atotto/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"iridium/internal/clipimg"
+	"iridium/internal/gfx"
 	"iridium/internal/keys"
 	"iridium/internal/mail"
 )
@@ -201,7 +204,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.Search:
 		m.overlay = overlaySearch
 	case keys.Compose:
-		m.openCompose(false, false)
+		return m, m.openCompose(composeNew)
 	case keys.Label:
 		return m.openPrompt("label")
 	case keys.RemoveLabel, keys.RemoveNext, keys.RemovePrev, keys.RemoveAll:
@@ -230,14 +233,11 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		m.screen = screenList
 		return m, m.loadList
 	case keys.Open:
-		m.openCompose(true, false)
-		return m, nil
+		return m, m.openCompose(composeReplyAll)
 	case keys.Reply:
-		m.openCompose(false, false)
-		return m, nil
+		return m, m.openCompose(composeReply)
 	case keys.Forward:
-		m.openCompose(false, true)
-		return m, nil
+		return m, m.openCompose(composeForward)
 	case keys.Done:
 		return m.act(mail.ActDone)
 	case keys.NotDone:
@@ -257,8 +257,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	case keys.Undo:
 		return m, m.undoCmd()
 	case keys.Compose:
-		m.openCompose(false, false)
-		return m, nil
+		return m, m.openCompose(composeNew)
 	case keys.Search:
 		m.overlay = overlaySearch
 		return m, nil
@@ -296,67 +295,384 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
+	if msg.Paste {
+		m.acceptPaste(string(msg.Runes))
+		return m, nil
+	}
 	if k == keys.Back {
-		if m.thread.ID != "" {
-			m.screen = screenThread
-		} else {
-			m.screen = screenList
-		}
-		m.compose.Blur()
+		m.leaveCompose()
 		return m, nil
 	}
 	if k == keys.Send || k == keys.SendDone {
-		return m.sendReply(k == keys.SendDone)
+		return m.submit(k == keys.SendDone, false)
+	}
+	if k == keys.SaveDraft {
+		return m.submit(false, true)
+	}
+	if k == keys.CycleFrom {
+		m.cycleFrom()
+		return m, nil
+	}
+	if k == keys.PasteImage {
+		return m, m.readClip()
+	}
+	if k == keys.DropAttach {
+		if n := len(m.attachments); n > 0 {
+			m.attachments = m.attachments[:n-1]
+			m.status = "attachment dropped"
+		}
+		return m, nil
+	}
+	if k == keys.NextSplit {
+		m.cycleFocus(1)
+		return m, nil
+	}
+	if k == keys.PrevSplit {
+		m.cycleFocus(-1)
+		return m, nil
+	}
+	if m.composeFocus != fieldBody {
+		m.editHeader(msg, k)
+		return m, nil
 	}
 	var cmd tea.Cmd
 	m.compose, cmd = m.compose.Update(msg)
 	return m, cmd
 }
 
-func (m Model) sendReply(andDone bool) (tea.Model, tea.Cmd) {
-	body := m.compose.Value()
-	th := m.thread
-	to, cc := mail.Recipients(th, m.replyAll)
-	if m.forward {
-		to = ""
-	}
-	subj := th.Subject
-	if m.forward && subj != "" && !hasPrefixFold(subj, "fwd:") {
-		subj = "Fwd: " + subj
-	} else if subj != "" && !hasPrefixFold(subj, "re:") {
-		subj = "Re: " + subj
-	}
-	req := mail.SendReq{ThreadID: th.ID, To: to, Cc: cc, Subject: subj, Body: body, ReplyAll: m.replyAll, AndDone: andDone}
+func (m *Model) leaveCompose() {
 	m.compose.Blur()
-	if m.thread.ID != "" {
+	if m.prev == screenThread && m.thread.ID != "" {
 		m.screen = screenThread
-	} else {
-		m.screen = screenList
+		return
 	}
+	if m.thread.ID != "" && m.composeKind != composeNew {
+		m.screen = screenThread
+		return
+	}
+	m.screen = screenList
+}
+
+func (m *Model) acceptPaste(text string) {
+	if atts := mail.AttachmentsFromPaste(text); len(atts) > 0 {
+		m.attachments = append(m.attachments, atts...)
+		m.status = "attached"
+		return
+	}
+	m.insertText(text)
+}
+
+func (m *Model) insertText(text string) {
+	switch m.composeFocus {
+	case fieldFrom:
+		m.composeFrom += text
+		m.headerEdited = true
+	case fieldTo:
+		m.composeTo += text
+		m.headerEdited = true
+	case fieldCc:
+		m.composeCc += text
+		m.headerEdited = true
+	case fieldSubject:
+		m.composeSubj += text
+		m.headerEdited = true
+	default:
+		m.compose.InsertString(text)
+	}
+}
+
+func (m *Model) editHeader(msg tea.KeyMsg, k string) {
+	field := m.headerField()
+	if field == nil {
+		return
+	}
+	if k == "backspace" && *field != "" {
+		r := []rune(*field)
+		*field = string(r[:len(r)-1])
+		m.headerEdited = true
+		return
+	}
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
+		*field += string(msg.Runes)
+		m.headerEdited = true
+	}
+}
+
+func (m *Model) headerField() *string {
+	switch m.composeFocus {
+	case fieldFrom:
+		return &m.composeFrom
+	case fieldTo:
+		return &m.composeTo
+	case fieldCc:
+		return &m.composeCc
+	case fieldSubject:
+		return &m.composeSubj
+	default:
+		return nil
+	}
+}
+
+func (m *Model) cycleFocus(delta int) {
+	n := 5
+	v := (int(m.composeFocus) + delta) % n
+	if v < 0 {
+		v += n
+	}
+	m.composeFocus = composeField(v)
+	if m.composeFocus == fieldBody {
+		m.compose.Focus()
+	} else {
+		m.compose.Blur()
+	}
+}
+
+func (m *Model) cycleFrom() {
+	if len(m.aliases) == 0 {
+		return
+	}
+	cur := mail.EmailOf(m.composeFrom)
+	idx := 0
+	for i, a := range m.aliases {
+		if strings.EqualFold(a.Email, cur) {
+			idx = (i + 1) % len(m.aliases)
+			break
+		}
+	}
+	m.composeFrom = m.aliases[idx].Format()
+	m.headerEdited = true
+}
+
+func (m Model) readClip() tea.Cmd {
+	return func() tea.Msg {
+		if data, mime, ok := clipimg.Read(); ok {
+			return clipMsg{data: data, mime: mime, image: true}
+		}
+		text, err := clipboard.ReadAll()
+		if err != nil || text == "" {
+			return clipMsg{}
+		}
+		return clipMsg{text: text}
+	}
+}
+
+func (m *Model) attach(data []byte, mimeType, name string) {
+	if len(data) == 0 {
+		return
+	}
+	if name == "" {
+		name = mailName(mimeType)
+	}
+	m.attachments = append(m.attachments, mail.Attachment{
+		Filename: name,
+		Mime:     mimeType,
+		Data:     data,
+		Inline:   strings.HasPrefix(mimeType, "image/"),
+	})
+}
+
+func mailName(mimeType string) string {
+	switch {
+	case strings.Contains(mimeType, "jpeg"):
+		return "pasted.jpg"
+	case strings.Contains(mimeType, "gif"):
+		return "pasted.gif"
+	case strings.Contains(mimeType, "webp"):
+		return "pasted.webp"
+	default:
+		return "pasted.png"
+	}
+}
+
+func (m Model) submit(andDone, draft bool) (tea.Model, tea.Cmd) {
+	req := m.outgoing(andDone, draft)
+	if strings.TrimSpace(req.To) == "" && !draft {
+		m.status = "need a recipient"
+		return m, nil
+	}
+	m.compose.Blur()
+	m.leaveCompose()
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := m.store.Send(ctx, req); err != nil {
 			return statusMsg(err.Error())
 		}
+		if draft {
+			return statusMsg("draft saved")
+		}
 		return statusMsg("sent")
 	}
 }
 
-func hasPrefixFold(s, p string) bool {
-	return strings.HasPrefix(strings.ToLower(s), strings.ToLower(p))
+func (m Model) outgoing(andDone, draft bool) mail.SendReq {
+	to, cc, subj := m.composeTo, m.composeCc, m.composeSubj
+	useThread := m.thread.ID != "" && !m.forward && !m.headerEdited && (m.composeKind != composeNew || m.replyAll)
+	if to == "" && cc == "" && useThread {
+		to, cc = mail.Reply(m.selfAddrs(), m.thread, m.replyAll || m.composeKind == composeReplyAll)
+	}
+	if subj == "" && useThread {
+		subj = mail.Subject(m.thread.Subject, false)
+	}
+	if subj == "" && m.forward && !m.headerEdited {
+		subj = mail.Subject(m.thread.Subject, true)
+	}
+	reply := m.composeKind == composeReply || m.composeKind == composeReplyAll || (m.replyAll && m.thread.ID != "")
+	req := mail.SendReq{
+		From:        m.composeFrom,
+		To:          to,
+		Cc:          cc,
+		Subject:     subj,
+		Body:        m.compose.Value(),
+		ReplyAll:    m.replyAll || m.composeKind == composeReplyAll,
+		AndDone:     andDone && reply && !draft,
+		Forward:     m.forward || m.composeKind == composeForward,
+		Draft:       draft,
+		Attachments: m.attachments,
+	}
+	if reply && m.thread.ID != "" {
+		req.ThreadID = m.thread.ID
+		if !req.Forward {
+			req.InReplyTo = m.thread.MessageID
+			req.References = m.thread.References
+		}
+	}
+	return req
 }
 
-func (m *Model) openCompose(replyAll, forward bool) {
+func (m Model) selfAddrs() []string {
+	var out []string
+	if m.selfEmail != "" {
+		out = append(out, m.selfEmail)
+	}
+	for _, a := range m.aliases {
+		if a.Email != "" {
+			out = append(out, a.Email)
+		}
+	}
+	return out
+}
+
+func (m Model) defaultFrom() string {
+	for _, a := range m.aliases {
+		if a.Default || a.Primary {
+			return a.Format()
+		}
+	}
+	if m.selfEmail != "" {
+		return m.selfEmail
+	}
+	return ""
+}
+
+func (m Model) loadAccount() tea.Cmd {
+	return func() tea.Msg {
+		a, ok := m.store.(mail.Accounter)
+		if !ok || m.store == nil {
+			return accountMsg{}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		email, aliases, err := a.Account(ctx)
+		return accountMsg{email: email, aliases: aliases, err: err}
+	}
+}
+
+func (m *Model) openCompose(kind composeKind) tea.Cmd {
+	if m.screen != screenCompose {
+		m.prev = m.screen
+	}
+	m.composeKind = kind
+	m.replyAll = kind == composeReplyAll
+	m.forward = kind == composeForward
+	m.headerEdited = false
+	m.attachments = nil
 	m.screen = screenCompose
-	m.replyAll = replyAll
-	m.forward = forward
-	if forward {
-		m.compose.SetValue("\n\n----------\n" + m.thread.Body)
-	} else {
+	switch kind {
+	case composeNew:
+		m.composeTo, m.composeCc, m.composeSubj = "", "", ""
+		m.composeFocus = fieldTo
+		m.compose.SetValue("")
+	case composeForward:
+		m.composeTo, m.composeCc = "", ""
+		m.composeSubj = mail.Subject(m.thread.Subject, true)
+		m.composeFocus = fieldTo
+		m.compose.SetValue(forwardQuote(m.thread))
+		for _, a := range m.thread.Attachments {
+			if len(a.Data) > 0 {
+				m.attachments = append(m.attachments, a)
+			}
+		}
+	default:
+		m.composeTo, m.composeCc = mail.Reply(m.selfAddrs(), m.thread, kind == composeReplyAll)
+		m.composeSubj = mail.Subject(m.thread.Subject, false)
+		m.composeFocus = fieldBody
 		m.compose.SetValue("")
 	}
-	m.compose.Focus()
+	if m.composeFrom == "" {
+		m.composeFrom = m.defaultFrom()
+	}
+	if m.composeFocus == fieldBody {
+		m.compose.Focus()
+	} else {
+		m.compose.Blur()
+	}
+	if len(m.aliases) == 0 {
+		return m.loadAccount()
+	}
+	return nil
+}
+
+func forwardQuote(t mail.Thread) string {
+	var b strings.Builder
+	b.WriteString("\n\n----------\n")
+	if t.Sender != "" {
+		b.WriteString("From: " + t.Sender + "\n")
+	}
+	if t.To != "" {
+		b.WriteString("To: " + t.To + "\n")
+	}
+	if t.Subject != "" {
+		b.WriteString("Subject: " + t.Subject + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(t.Body)
+	return b.String()
+}
+
+func (m Model) renderFiles(files []mail.Attachment, maxCols, maxRows int) string {
+	if maxCols < 8 {
+		maxCols = 8
+	}
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	var b strings.Builder
+	images := 0
+	for _, a := range files {
+		name := a.Filename
+		if name == "" {
+			name = "attachment"
+		}
+		if strings.HasPrefix(a.Mime, "image/") && len(a.Data) > 0 && images < 3 {
+			if s, ok := gfx.Block(a.Data, maxCols, maxRows, gfx.Available()); ok {
+				if b.Len() > 0 {
+					b.WriteByte('\n')
+				}
+				b.WriteString(s)
+				images++
+				continue
+			}
+		}
+		if a.Filename == "" && len(a.Data) == 0 {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(m.styles.Dim.Render("[" + name + "]"))
+	}
+	return b.String()
 }
 
 func (m Model) act(a mail.Action) (tea.Model, tea.Cmd) {

@@ -57,10 +57,18 @@ func (g *Gmail) List(ctx context.Context, split Split) ([]Thread, error) {
 		return nil, err
 	}
 	out := make([]Thread, 0, len(list.Threads))
+	meta := url.Values{"format": {"metadata"}}
+	for _, h := range []string{"From", "To", "Cc", "Subject", "Reply-To"} {
+		meta.Add("metadataHeaders", h)
+	}
 	for _, t := range list.Threads {
-		th, err := g.Get(ctx, t.ID)
-		if err != nil {
-			th = Thread{ID: t.ID, Snippet: t.Snippet, Split: split}
+		raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/threads/"+url.PathEscape(t.ID)+"?"+meta.Encode())
+		th, decErr := DecodeThread(raw)
+		if err != nil || decErr != nil {
+			th = Thread{ID: t.ID, Snippet: t.Snippet}
+		}
+		if th.Snippet == "" {
+			th.Snippet = t.Snippet
 		}
 		th.Split = split
 		out = append(out, th)
@@ -73,55 +81,83 @@ func (g *Gmail) Get(ctx context.Context, id string) (Thread, error) {
 	if err != nil {
 		return Thread{}, err
 	}
-	var payload struct {
-		ID       string `json:"id"`
-		Messages []struct {
-			Snippet  string   `json:"snippet"`
-			LabelIDs []string `json:"labelIds"`
-			Payload  struct {
-				Headers []struct {
-					Name  string `json:"name"`
-					Value string `json:"value"`
-				} `json:"headers"`
-				Body struct {
-					Data string `json:"data"`
-				} `json:"body"`
-				Parts []struct {
-					MimeType string `json:"mimeType"`
-					Body     struct {
-						Data string `json:"data"`
-					} `json:"body"`
-				} `json:"parts"`
-			} `json:"payload"`
-		} `json:"messages"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	th, err := DecodeThread(raw)
+	if err != nil {
 		return Thread{}, err
 	}
-	if len(payload.Messages) == 0 {
-		return Thread{ID: id}, nil
+	if th.ID == "" {
+		th.ID = id
 	}
-	first := payload.Messages[0]
-	last := payload.Messages[len(payload.Messages)-1]
-	th := Thread{
-		ID:      payload.ID,
-		Sender:  header(first.Payload.Headers, "From"),
-		To:      header(first.Payload.Headers, "To"),
-		Cc:      header(first.Payload.Headers, "Cc"),
-		Subject: header(first.Payload.Headers, "Subject"),
-		Snippet: first.Snippet,
-		Unread:  hasLabel(first.LabelIDs, "UNREAD"),
-		Starred: hasLabel(first.LabelIDs, "STARRED"),
-	}
-	var b strings.Builder
-	for _, m := range payload.Messages {
-		fmt.Fprintf(&b, "%s\n%s\n\n%s\n\n", header(m.Payload.Headers, "From"), header(m.Payload.Headers, "Date"), messageText(m.Payload.Body.Data, m.Payload.Parts))
-	}
-	th.Body = strings.TrimSpace(b.String())
-	if th.Body == "" {
-		th.Body = last.Snippet
-	}
+	g.hydrate(ctx, &th)
 	return th, nil
+}
+
+func (g *Gmail) hydrate(ctx context.Context, th *Thread) {
+	const maxBytes = 4 << 20
+	for i := range th.Attachments {
+		a := &th.Attachments[i]
+		if len(a.Data) > 0 || a.APIID == "" || a.MsgID == "" {
+			continue
+		}
+		if a.Size > maxBytes {
+			continue
+		}
+		raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/messages/"+url.PathEscape(a.MsgID)+"/attachments/"+url.PathEscape(a.APIID))
+		if err != nil {
+			continue
+		}
+		var body struct {
+			Data string `json:"data"`
+		}
+		if json.Unmarshal(raw, &body) != nil {
+			continue
+		}
+		a.Data = decodeB64(body.Data)
+		if a.Size == 0 {
+			a.Size = len(a.Data)
+		}
+	}
+}
+
+func (g *Gmail) Account(ctx context.Context) (string, []Alias, error) {
+	raw, err := g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/profile")
+	if err != nil {
+		return "", nil, err
+	}
+	var profile struct {
+		EmailAddress string `json:"emailAddress"`
+	}
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		return "", nil, err
+	}
+	raw, err = g.get(ctx, "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs")
+	if err != nil {
+		return profile.EmailAddress, []Alias{{Email: profile.EmailAddress, Primary: true, Default: true}}, nil
+	}
+	var list struct {
+		SendAs []struct {
+			SendAsEmail string `json:"sendAsEmail"`
+			DisplayName string `json:"displayName"`
+			IsDefault   bool   `json:"isDefault"`
+			IsPrimary   bool   `json:"isPrimary"`
+		} `json:"sendAs"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return profile.EmailAddress, nil, err
+	}
+	out := make([]Alias, 0, len(list.SendAs))
+	for _, s := range list.SendAs {
+		out = append(out, Alias{
+			Email:   s.SendAsEmail,
+			Name:    s.DisplayName,
+			Default: s.IsDefault,
+			Primary: s.IsPrimary,
+		})
+	}
+	if len(out) == 0 && profile.EmailAddress != "" {
+		out = []Alias{{Email: profile.EmailAddress, Primary: true, Default: true}}
+	}
+	return profile.EmailAddress, out, nil
 }
 
 func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
@@ -169,18 +205,22 @@ func (g *Gmail) Modify(ctx context.Context, id string, act Action) error {
 }
 
 func (g *Gmail) Send(ctx context.Context, req SendReq) error {
-	var b strings.Builder
-	fmt.Fprintf(&b, "To: %s\r\n", req.To)
-	if req.Cc != "" {
-		fmt.Fprintf(&b, "Cc: %s\r\n", req.Cc)
+	raw, err := BuildRaw(req)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(&b, "Subject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s", req.Subject, req.Body)
-	payload := map[string]any{"raw": base64.URLEncoding.EncodeToString([]byte(b.String()))}
+	msg := map[string]any{"raw": base64.RawURLEncoding.EncodeToString(raw)}
 	if req.ThreadID != "" {
-		payload["threadId"] = req.ThreadID
+		msg["threadId"] = req.ThreadID
+	}
+	var payload any = msg
+	endpoint := "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+	if req.Draft {
+		endpoint = "https://gmail.googleapis.com/gmail/v1/users/me/drafts"
+		payload = map[string]any{"message": msg}
 	}
 	body, _ := json.Marshal(payload)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send", strings.NewReader(string(body)))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return err
 	}
@@ -192,9 +232,13 @@ func (g *Gmail) Send(ctx context.Context, req SendReq) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
-		return fmt.Errorf("gmail send: %s", res.Status)
+		kind := "send"
+		if req.Draft {
+			kind = "draft"
+		}
+		return fmt.Errorf("gmail %s: %s", kind, res.Status)
 	}
-	if req.AndDone && req.ThreadID != "" {
+	if req.AndDone && !req.Draft && req.ThreadID != "" {
 		return g.Modify(ctx, req.ThreadID, ActDone)
 	}
 	return nil
@@ -222,18 +266,6 @@ func (g *Gmail) get(ctx context.Context, rawURL string) ([]byte, error) {
 	return b, nil
 }
 
-func header(hs []struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}, name string) string {
-	for _, h := range hs {
-		if strings.EqualFold(h.Name, name) {
-			return h.Value
-		}
-	}
-	return ""
-}
-
 func hasLabel(ids []string, want string) bool {
 	for _, id := range ids {
 		if id == want {
@@ -241,36 +273,4 @@ func hasLabel(ids []string, want string) bool {
 		}
 	}
 	return false
-}
-
-func messageText(body string, parts []struct {
-	MimeType string `json:"mimeType"`
-	Body     struct {
-		Data string `json:"data"`
-	} `json:"body"`
-}) string {
-	if body != "" {
-		if s := decodeB64(body); s != "" {
-			return s
-		}
-	}
-	for _, p := range parts {
-		if strings.HasPrefix(p.MimeType, "text/plain") {
-			if s := decodeB64(p.Body.Data); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-func decodeB64(s string) string {
-	raw, err := base64.URLEncoding.DecodeString(s)
-	if err != nil {
-		raw, err = base64.RawURLEncoding.DecodeString(s)
-	}
-	if err != nil {
-		return ""
-	}
-	return string(raw)
 }

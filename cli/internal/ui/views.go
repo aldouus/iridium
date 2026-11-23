@@ -90,30 +90,57 @@ func (m Model) viewList() string {
 }
 
 func (m Model) viewThread() string {
+	files := m.renderFiles(m.thread.Attachments, max(8, m.width-4), 8)
+	fileRows := 0
+	if files != "" {
+		fileRows = strings.Count(files, "\n") + 1
+	}
 	head := m.styles.Title.Render(m.thread.Subject) + "\n" + m.styles.Muted.Render(m.thread.Sender)
-	m.vp.Height = max(3, m.height-3)
+	m.vp.Height = max(3, m.height-3-fileRows)
 	foot := m.styles.Help.Render("j/k  enter reply-all  e done  esc")
 	if m.status != "" {
 		foot = m.styles.Help.Render(m.status)
 	}
-	return head + "\n" + m.vp.View() + "\n" + foot
+	body := head + "\n" + m.vp.View()
+	if files != "" {
+		body += "\n" + files
+	}
+	return body + "\n" + foot
 }
 
 func (m Model) viewCompose() string {
 	title := "New message"
-	if m.forward {
+	switch m.composeKind {
+	case composeForward:
 		title = "Forward"
-	} else if m.thread.ID != "" && m.replyAll {
+	case composeReplyAll:
 		title = "Reply all"
-	} else if m.thread.ID != "" {
+	case composeReply:
 		title = "Reply"
 	}
-	to, cc := mail.Recipients(m.thread, m.replyAll)
-	meta := m.styles.Muted.Render("To  " + to)
-	if cc != "" {
-		meta += "\n" + m.styles.Muted.Render("Cc  "+cc)
+	meta := m.headerLine("From  ", m.composeFrom, m.composeFocus == fieldFrom)
+	meta += "\n" + m.headerLine("To    ", m.composeTo, m.composeFocus == fieldTo)
+	meta += "\n" + m.headerLine("Cc    ", m.composeCc, m.composeFocus == fieldCc)
+	meta += "\n" + m.headerLine("Subj  ", m.composeSubj, m.composeFocus == fieldSubject)
+	files := m.renderFiles(m.attachments, max(8, m.width-4), 6)
+	foot := m.styles.Help.Render("tab fields  ctrl+enter send  ctrl+s draft  ctrl+v image  esc")
+	if m.status != "" {
+		foot = m.styles.Help.Render(m.status)
 	}
-	return m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View() + "\n" + m.styles.Help.Render("ctrl+enter send  esc")
+	out := m.styles.Title.Render(title) + "\n" + meta + "\n" + m.compose.View()
+	if files != "" {
+		out += "\n" + files
+	}
+	return out + "\n" + foot
+}
+
+func (m Model) headerLine(label, value string, focused bool) string {
+	line := label + value
+	if focused {
+		line += "▏"
+		return m.styles.Accent.Render(line)
+	}
+	return m.styles.Muted.Render(line)
 }
 
 func overlayBox(inner, under string, width, height int) string {

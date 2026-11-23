@@ -41,16 +41,50 @@ type Thread struct {
 	Draft   bool
 	SentBox bool
 	Remind  time.Time
+
+	// Last message, used when replying. Empty Last* falls back to Sender/To/Cc.
+	LastFrom   string
+	LastTo     string
+	LastCc     string
+	ReplyTo    string
+	MessageID  string
+	References string
+
+	Attachments []Attachment
+}
+
+// Attachment is a MIME part. Inline images are placed in the HTML body.
+// MsgID and APIID are Gmail ids used to fetch bytes that were not inlined.
+type Attachment struct {
+	Filename string
+	Mime     string
+	Data     []byte
+	CID      string
+	Inline   bool
+	MsgID    string
+	APIID    string
+	Size     int
 }
 
 type SendReq struct {
-	ThreadID string
-	To       string
-	Cc       string
-	Subject  string
-	Body     string
-	ReplyAll bool
-	AndDone  bool
+	ThreadID    string
+	From        string
+	To          string
+	Cc          string
+	Subject     string
+	Body        string
+	ReplyAll    bool
+	AndDone     bool
+	Forward     bool
+	Draft       bool
+	InReplyTo   string
+	References  string
+	Attachments []Attachment
+}
+
+// Accounter is implemented by stores that know the signed-in mailbox.
+type Accounter interface {
+	Account(ctx context.Context) (email string, aliases []Alias, err error)
 }
 
 type Store interface {
@@ -96,15 +130,5 @@ func Truncate(s string, n int) string {
 }
 
 func Recipients(t Thread, replyAll bool) (to, cc string) {
-	if !replyAll {
-		return t.Sender, ""
-	}
-	to = t.Sender
-	if t.To != "" {
-		if to != "" {
-			to += ", "
-		}
-		to += t.To
-	}
-	return to, t.Cc
+	return Reply(nil, t, replyAll)
 }

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -210,6 +211,103 @@ func mustList(t *testing.T) []mail.Thread {
 		t.Fatal(err)
 	}
 	return list
+}
+
+func TestNewComposeEditsRecipient(t *testing.T) {
+	store := mail.Demo()
+	m := testModel()
+	m.store = store
+	m.screen = screenList
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'c'}})
+	m = next.(Model)
+	if m.screen != screenCompose || m.composeTo != "" || m.composeFocus != fieldTo {
+		t.Fatalf("new compose to %q focus %d", m.composeTo, m.composeFocus)
+	}
+	for _, r := range []rune("ada@x") {
+		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(Model)
+	}
+	m.compose.SetValue("hello")
+	next, cmd := m.handleCompose(tea.KeyMsg{}, "ctrl+enter")
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatalf("status %q", m.status)
+	}
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	if !strings.Contains(store.Last.To, "ada@x") || store.Last.Body != "hello" || store.Last.ThreadID != "" {
+		t.Fatalf("%+v", store.Last)
+	}
+}
+
+func TestReplyAllFillsRecipientsAndThreads(t *testing.T) {
+	store := mail.Demo()
+	m := testModel()
+	m.store = store
+	m.screen = screenThread
+	m.selfEmail = "you@local"
+	m.thread = mail.Thread{
+		ID:         "1",
+		Sender:     "Ada Lovelace <ada@x>",
+		To:         "You <you@local>, Bob <bob@y>",
+		Cc:         "Cara <cara@z>",
+		Subject:    "Notes",
+		MessageID:  "<m1@x>",
+		References: "<root@x>",
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if !strings.Contains(m.View(), "Reply all") {
+		t.Fatalf("title:\n%s", m.View())
+	}
+	if !strings.Contains(m.composeTo, "ada@x") || strings.Contains(m.composeCc, "you@local") || !strings.Contains(m.composeCc, "bob@y") {
+		t.Fatalf("to %q cc %q", m.composeTo, m.composeCc)
+	}
+	m.compose.SetValue("ok")
+	next, cmd := m.handleCompose(tea.KeyMsg{}, "ctrl+enter")
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal(m.status)
+	}
+	next, _ = m.Update(cmd())
+	_ = next
+	if store.Last.InReplyTo != "<m1@x>" || !strings.Contains(store.Last.References, "<root@x>") || store.Last.ThreadID != "1" {
+		t.Fatalf("%+v", store.Last)
+	}
+}
+
+func TestForwardDoesNotSendWithoutRecipient(t *testing.T) {
+	store := mail.Demo()
+	m := testModel()
+	m.store = store
+	m.screen = screenThread
+	m.thread = mail.Thread{ID: "1", Sender: "Ada <ada@x>", Subject: "Notes", Body: "hello"}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	m = next.(Model)
+	if m.composeTo != "" || !strings.HasPrefix(m.composeSubj, "Fwd:") {
+		t.Fatalf("to %q subj %q", m.composeTo, m.composeSubj)
+	}
+	next, cmd := m.handleCompose(tea.KeyMsg{}, "ctrl+enter")
+	m = next.(Model)
+	if cmd != nil || m.status != "need a recipient" || store.Last.Body != "" {
+		t.Fatalf("status %q last %+v", m.status, store.Last)
+	}
+}
+
+func TestPasteImageAttaches(t *testing.T) {
+	m := testModel()
+	m.screen = screenCompose
+	m.composeFocus = fieldBody
+	png := []byte{0x89, 'P', 'N', 'G'}
+	payload := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
+	next, _ := m.handleCompose(tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune(payload)}, "["+payload+"]")
+	m = next.(Model)
+	if len(m.attachments) != 1 || !m.attachments[0].Inline || m.attachments[0].Filename != "pasted.png" {
+		t.Fatalf("%+v", m.attachments)
+	}
+	if strings.Contains(m.compose.Value(), "data:image") {
+		t.Fatal("data url landed in the body")
+	}
 }
 
 func TestComposeSendsReplyAll(t *testing.T) {

@@ -57,6 +57,10 @@ const (
 	Quit          = "ctrl+c"
 	Send          = "ctrl+enter"
 	SendDone      = "ctrl+shift+enter"
+	SaveDraft     = "ctrl+s"
+	CycleFrom     = "ctrl+f"
+	PasteImage    = "ctrl+v"
+	DropAttach    = "ctrl+x"
 
 	ScrollDown = "j"
 	ScrollUp   = "k"

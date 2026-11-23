@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -119,21 +120,27 @@ func (m *Memory) Modify(_ context.Context, id string, act Action) error {
 }
 
 func (m *Memory) Send(_ context.Context, req SendReq) error {
+	if strings.TrimSpace(req.To) == "" && !req.Draft {
+		return fmt.Errorf("need a recipient")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.snapshot()
 	m.Last = req
-	m.threads = append(m.threads, Thread{
-		ID:      fmt.Sprintf("sent-%d", len(m.threads)+1),
-		Sender:  "You",
-		To:      req.To,
-		Cc:      req.Cc,
-		Subject: req.Subject,
-		Snippet: Truncate(req.Body, 80),
-		Body:    req.Body,
-		SentBox: true,
-	})
-	if req.AndDone && req.ThreadID != "" {
+	th := Thread{
+		ID:          fmt.Sprintf("sent-%d", len(m.threads)+1),
+		Sender:      "You",
+		To:          req.To,
+		Cc:          req.Cc,
+		Subject:     req.Subject,
+		Snippet:     Truncate(req.Body, 80),
+		Body:        req.Body,
+		Attachments: req.Attachments,
+		Draft:       req.Draft,
+		SentBox:     !req.Draft,
+	}
+	m.threads = append(m.threads, th)
+	if req.AndDone && !req.Draft && req.ThreadID != "" {
 		for i, t := range m.threads {
 			if t.ID == req.ThreadID {
 				m.threads[i].Done = true
@@ -141,6 +148,10 @@ func (m *Memory) Send(_ context.Context, req SendReq) error {
 		}
 	}
 	return nil
+}
+
+func (m *Memory) Account(context.Context) (string, []Alias, error) {
+	return "you@local", []Alias{{Email: "you@local", Name: "You", Default: true, Primary: true}}, nil
 }
 
 func (m *Memory) Undo(_ context.Context) error {

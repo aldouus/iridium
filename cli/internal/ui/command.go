@@ -16,7 +16,7 @@ type cmdItem struct {
 
 func commandItems() []cmdItem {
 	return []cmdItem{
-		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { m.openCompose(false, false); return m, nil }},
+		{"compose", "c", "new write", func(m Model) (tea.Model, tea.Cmd) { return m, m.openCompose(composeNew) }},
 		{"search", "/", "find", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlaySearch; return m, nil }},
 		{"shortcuts", "?", "help", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayHelp; return m, nil }},
 		{"undo", "z", "unsend", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m, m.undoCmd() }},
@@ -31,13 +31,18 @@ func commandItems() []cmdItem {
 		{"unsubscribe", "ctrl+u", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; return m.act(mail.ActUnsub) }},
 		{"label", "l", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("label") }},
 		{"move", "v", "", func(m Model) (tea.Model, tea.Cmd) { return m.openPrompt("move") }},
-		{"reply all", "enter", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; m.openCompose(true, false); return m, nil }},
+		{"reply all", "enter", "", func(m Model) (tea.Model, tea.Cmd) {
+			m.overlay = overlayNone
+			return m, m.openCompose(composeReplyAll)
+		}},
 		{"reply", "r", "", func(m Model) (tea.Model, tea.Cmd) {
 			m.overlay = overlayNone
-			m.openCompose(false, false)
-			return m, nil
+			return m, m.openCompose(composeReply)
 		}},
-		{"forward", "f", "", func(m Model) (tea.Model, tea.Cmd) { m.overlay = overlayNone; m.openCompose(false, true); return m, nil }},
+		{"forward", "f", "", func(m Model) (tea.Model, tea.Cmd) {
+			m.overlay = overlayNone
+			return m, m.openCompose(composeForward)
+		}},
 		{"go important", "g i", "inbox", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.Important) }},
 		{"go other", "g o", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.Other) }},
 		{"go starred", "g s", "", func(m Model) (tea.Model, tea.Cmd) { return m.goSplit(mail.Starred) }},

@@ -51,4 +51,9 @@ scroll           j k  ctrl+d/u  ctrl+f/b  g G  space
 quit             ctrl+c
 send             ctrl+enter
 send + done      ctrl+shift+enter
+save draft       ctrl+s
+cycle from       ctrl+f
+paste image      ctrl+v
+drop attachment  ctrl+x
+next field       tab
 `

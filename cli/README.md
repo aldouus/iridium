@@ -19,3 +19,5 @@ Config lives in `~/.config/iridium/config.json`:
 ```
 
 Sign in is one sentence and one button. After auth, `Important` / `Other` list sender, subject, and the first line on a single row. Enter opens the thread; Enter again is reply-all; `e` marks done. `?` is the shortcut map, `ctrl+k` is Command. Theme JSON matches the mise monochrome files under `themes/`.
+
+Compose (`c`, `r`, `f`, or Enter in a thread) edits From, To, Cc, and Subject. Tab moves between those fields and the body. Reply-all leaves you off the recipient list. Sends are multipart, with `In-Reply-To` and `References` on replies. `ctrl+s` saves a Gmail draft. Paste an image path, a `data:image` URL, or press `ctrl+v` to attach whatever image is on the clipboard. Image parts render with the Kitty graphics protocol when the terminal supports it (`KITTY_WINDOW_ID`, Ghostty, WezTerm, or `IRIDIUM_KITTY=1`).
