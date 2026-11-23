@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -28,7 +29,7 @@ func (s *Server) startGoogle(c *gin.Context) {
 		}
 		userID = sess.UserID
 	}
-	url, err := s.Auth.Start(intent, userID)
+	url, err := s.Auth.StartRedirect(intent, userID, c.Query("redirect"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -45,13 +46,30 @@ func (s *Server) googleCallback(c *gin.Context) {
 		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect(err))
 		return
 	}
-	sess, _, err := s.Auth.Finish(c.Request.Context(), c.Query("state"), c.Query("code"))
+	sess, _, redirect, err := s.Auth.Finish(c.Request.Context(), c.Query("state"), c.Query("code"))
 	if err != nil {
-		c.Redirect(http.StatusFound, s.Auth.ErrorRedirect("oauth_failed"))
+		c.Redirect(http.StatusFound, s.finishRedirect(redirect, "error", "oauth_failed"))
 		return
 	}
 	s.writeSessionCookie(c, sess.Token, 30*24*60*60)
-	c.Redirect(http.StatusFound, s.Auth.RedirectURL(s.Auth.IssueExchange(sess.Token)))
+	c.Redirect(http.StatusFound, s.finishRedirect(redirect, "code", s.Auth.IssueExchange(sess.Token)))
+}
+
+func (s *Server) finishRedirect(redirect, key, value string) string {
+	if redirect == "" {
+		if key == "code" {
+			return s.Auth.RedirectURL(value)
+		}
+		return s.Auth.ErrorRedirect(value)
+	}
+	u, err := url.Parse(redirect)
+	if err != nil {
+		return s.Auth.ErrorRedirect("oauth_failed")
+	}
+	q := u.Query()
+	q.Set(key, value)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func (s *Server) exchange(c *gin.Context) {

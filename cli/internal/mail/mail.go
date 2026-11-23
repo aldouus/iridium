@@ -51,6 +51,8 @@ type Thread struct {
 	References string
 
 	Attachments []Attachment
+	Labels      []string
+	ReminderID  string
 }
 
 // Attachment is a MIME part. Inline images are placed in the HTML body.

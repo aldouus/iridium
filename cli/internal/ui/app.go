@@ -9,8 +9,10 @@ import (
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"iridium/internal/box"
 	"iridium/internal/config"
 	"iridium/internal/mail"
+	"iridium/internal/session"
 	"iridium/internal/theme"
 )
 
@@ -117,7 +119,7 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 
 func (m Model) Init() tea.Cmd {
 	if m.screen == screenList {
-		return m.loadList
+		return tea.Batch(m.loadList, m.waitWake())
 	}
 	return nil
 }
@@ -173,16 +175,20 @@ func (m Model) loadThread(id string) tea.Cmd {
 
 func (m Model) doAuth() tea.Cmd {
 	return func() tea.Msg {
-		if m.cfg.Demo || m.cfg.ClientID == "" {
+		if m.cfg.Demo {
 			return authMsg{store: mail.Demo()}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		tok, err := mail.Login(ctx, m.cfg.ClientID, m.cfg.ClientSec)
+		sess, err := session.Login(ctx, m.cfg.Backend)
 		if err != nil {
 			return authMsg{err: err}
 		}
-		return authMsg{store: mail.NewGmail(tok.AccessToken)}
+		store, err := box.Open(sess)
+		if err != nil {
+			return authMsg{err: err}
+		}
+		return authMsg{store: store}
 	}
 }
 
@@ -235,6 +241,8 @@ func inverse(act mail.Action) mail.Action {
 	case mail.ActUnread:
 		return mail.ActRead
 	case mail.ActStar:
+		return mail.ActUnstar
+	case mail.ActUnstar:
 		return mail.ActStar
 	default:
 		return ""
@@ -330,7 +338,21 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.store = msg.store
 		m.screen = screenList
-		return m, m.loadList
+		return m, tea.Batch(m.loadList, m.waitWake())
+	case mail.Wake:
+		cmds := []tea.Cmd{m.loadList, m.waitWake()}
+		if msg.Type == "reminder.fired" && msg.ThreadID != "" && m.store != nil {
+			id := msg.ThreadID
+			cmds = append(cmds, func() tea.Msg {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if err := m.store.Modify(ctx, id, mail.ActUndone); err != nil {
+					return statusMsg(err.Error())
+				}
+				return statusMsg("reminder")
+			})
+		}
+		return m, tea.Batch(cmds...)
 	case statusMsg:
 		m.status = string(msg)
 		if m.screen != screenCompose {
@@ -398,6 +420,85 @@ func threadBody(t mail.Thread) string {
 	return b.String()
 }
 
+func (m Model) waitWake() tea.Cmd {
+	w, ok := m.store.(mail.Waker)
+	if !ok || w == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		wake, err := w.Next(context.Background())
+		if err != nil {
+			return nil
+		}
+		return wake
+	}
+}
+
+func (m Model) starAct() mail.Action {
+	if m.screen == screenThread && m.thread.Starred {
+		return mail.ActUnstar
+	}
+	if cur := m.current(); cur != nil && cur.Starred {
+		return mail.ActUnstar
+	}
+	return mail.ActStar
+}
+
+func (m Model) switchAccount(i int) (tea.Model, tea.Cmd) {
+	sw, ok := m.store.(mail.Switcher)
+	if !ok {
+		return m, nil
+	}
+	accs := sw.Accounts()
+	if i < 0 || i >= len(accs) {
+		return m, nil
+	}
+	if err := sw.Switch(accs[i]); err != nil {
+		m.status = err.Error()
+		return m, nil
+	}
+	m.status = accs[i]
+	m.screen = screenList
+	return m, m.loadList
+}
+
+func (m Model) autoDraft() tea.Cmd {
+	id := ""
+	if m.screen == screenThread && m.thread.ID != "" {
+		id = m.thread.ID
+	} else if cur := m.current(); cur != nil {
+		id = cur.ID
+	}
+	return func() tea.Msg {
+		d, ok := m.store.(mail.Drafter)
+		if !ok || id == "" {
+			return statusMsg("no thread")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := d.AutoDraft(ctx, id); err != nil {
+			return statusMsg(err.Error())
+		}
+		return statusMsg("auto draft queued")
+	}
+}
+
+func (m Model) addAccount() tea.Cmd {
+	return func() tea.Msg {
+		type adder interface{ AddAccount(context.Context) error }
+		a, ok := m.store.(adder)
+		if !ok {
+			return statusMsg("sign in first")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		if err := a.AddAccount(ctx); err != nil {
+			return statusMsg(err.Error())
+		}
+		return statusMsg("account added")
+	}
+}
+
 func Run(cfg config.Config) error {
 	th, err := cfg.ResolveTheme()
 	if err != nil {
@@ -407,9 +508,12 @@ func Run(cfg config.Config) error {
 	signed := false
 	if cfg.Demo {
 		store = mail.Demo()
-	} else if tok, ok := mail.LoadToken(); ok && time.Now().Before(tok.Expiry.Add(time.Hour)) {
-		store = mail.NewGmail(tok.AccessToken)
 		signed = true
+	} else if sess, err := session.Load(); err == nil {
+		if b, err := box.Open(sess); err == nil {
+			store = b
+			signed = true
+		}
 	}
 	p := tea.NewProgram(New(cfg, th, store, signed), tea.WithAltScreen())
 	_, err = p.Run()

@@ -19,6 +19,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if k == keys.Quit {
 		return m, tea.Quit
 	}
+	if n, ok := accountKey(k); ok && m.screen != screenSignIn && m.screen != screenCompose {
+		return m.switchAccount(n)
+	}
 	if m.overlay != overlayNone {
 		return m.handleOverlay(msg, k)
 	}
@@ -183,7 +186,7 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 	case keys.NotDone:
 		return m.act(mail.ActUndone)
 	case keys.Star:
-		return m.act(mail.ActStar)
+		return m.act(m.starAct())
 	case keys.ReadUnread:
 		if cur := m.current(); cur != nil && cur.Unread {
 			return m.act(mail.ActRead)
@@ -243,7 +246,7 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 	case keys.NotDone:
 		return m.act(mail.ActUndone)
 	case keys.Star:
-		return m.act(mail.ActStar)
+		return m.act(m.starAct())
 	case keys.ReadUnread:
 		return m.act(mail.ActRead)
 	case keys.Trash:
@@ -707,4 +710,11 @@ func (m Model) openPrompt(kind string) (tea.Model, tea.Cmd) {
 	m.promptTo = kind
 	m.prompt = ""
 	return m, nil
+}
+
+func accountKey(k string) (int, bool) {
+	if len(k) == 6 && k[:5] == "ctrl+" && k[5] >= '1' && k[5] <= '9' {
+		return int(k[5] - '1'), true
+	}
+	return 0, false
 }

@@ -47,6 +47,9 @@ func main() {
 	authSvc := auth.New(st, google, cfg.AppOrigin)
 	authSvc.Box = box
 	api := httpapi.New(cfg, st, hub, authSvc)
+	if mailer != nil {
+		api.Watch = gmail.New()
+	}
 	jobs := worker.New(st, hub, authSvc, mailer)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

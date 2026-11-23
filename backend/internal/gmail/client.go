@@ -27,6 +27,16 @@ func (c *Client) SendRaw(ctx context.Context, accessToken, raw string) error {
 	return err
 }
 
+func (c *Client) Watch(ctx context.Context, accessToken, topic string) error {
+	if topic == "" {
+		return fmt.Errorf("gmail: pubsub topic required")
+	}
+	_, err := c.do(ctx, http.MethodPost, "https://gmail.googleapis.com/gmail/v1/users/me/watch", accessToken, map[string]string{
+		"topicName": topic,
+	})
+	return err
+}
+
 func (c *Client) CreateDraft(ctx context.Context, accessToken, threadID, raw string) (string, error) {
 	msg := map[string]string{"raw": encodeRaw(raw)}
 	if threadID != "" {

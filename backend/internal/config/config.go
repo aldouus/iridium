@@ -11,6 +11,7 @@ type Config struct {
 	DB                 string
 	DataKey            string
 	PubSubToken        string
+	PubSubTopic        string
 	PubSubOpen         bool
 	AllowAnyOrigin     bool
 	AllowedOrigins     []string
@@ -27,6 +28,7 @@ func FromEnv() Config {
 		DB:                 env("MAIL_DB", "mail.db"),
 		DataKey:            env("MAIL_DATA_KEY", ""),
 		PubSubToken:        env("MAIL_PUBSUB_TOKEN", ""),
+		PubSubTopic:        env("MAIL_PUBSUB_TOPIC", ""),
 		PubSubOpen:         envBool("MAIL_PUBSUB_OPEN", false),
 		AllowAnyOrigin:     envBool("MAIL_ALLOW_ANY_ORIGIN", false),
 		AllowedOrigins:     origins(app),

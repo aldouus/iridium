@@ -29,6 +29,7 @@ type AuthRequest struct {
 	Intent    string
 	UserID    string
 	ExpiresAt int64
+	Redirect  string
 }
 
 type ExchangeCode struct {

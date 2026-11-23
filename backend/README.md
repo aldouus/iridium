@@ -48,9 +48,9 @@ go run ./cmd/server
 
 ## Auth
 
-1. `GET /v1/auth/google` — sign in (creates a user + first account)
+1. `GET /v1/auth/google` — sign in (creates a user + first account). `?redirect=http://127.0.0.1:<port>/callback` sends the exchange code to a loopback instead of `$MAIL_APP_ORIGIN`. Anything that is not loopback http is rejected.
 2. Google redirects to `/v1/auth/google/callback`
-3. We set an HttpOnly `mail_session` cookie (`Secure` when `MAIL_APP_ORIGIN` is https) and redirect to `$MAIL_APP_ORIGIN?code=...`
+3. We set an HttpOnly `mail_session` cookie (`Secure` when `MAIL_APP_ORIGIN` is https) and redirect to the loopback or `$MAIL_APP_ORIGIN?code=...`
 4. `POST /v1/auth/exchange` `{"code":"..."}` — one-time swap for the session token
 5. `GET /v1/auth/google?intent=add` with the session — connect another Google account
 6. `GET /v1/accounts` / `GET /v1/me` — list connected mailboxes
@@ -66,7 +66,7 @@ If `X-Account-Id` is omitted, the first connected account is used. A session can
 Websocket: `GET /v1/ws?token=<session>` listens on **all** connected accounts.  
 `GET /v1/ws?token=<session>&account=you@gmail.com` listens on one.
 
-Tokens stay on the server. Refresh is `auth.Service.Token` — the client never sees a Google refresh token.
+Tokens stay on the server. `GET /v1/token` returns a short-lived access token for the selected account and never the refresh token. Refresh is `auth.Service.Token`. If `MAIL_PUBSUB_TOPIC` is set (`projects/…/topics/…`), that call also registers `users.watch` so `POST /gmail/pubsub` can wake the client.
 
 ## Realtime
 
@@ -103,6 +103,7 @@ Failed send/draft jobs are marked `failed` so they do not retry forever.
 | POST | `/v1/auth/exchange` |
 | POST | `/v1/auth/logout` |
 | GET | `/v1/me` |
+| GET | `/v1/token` short-lived Gmail access token |
 | GET | `/v1/ws` |
 | GET/PUT/DELETE | `/v1/accounts` |
 | GET/POST/DELETE | `/v1/reminders` |

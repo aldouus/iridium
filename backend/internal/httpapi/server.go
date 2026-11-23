@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -13,11 +16,19 @@ import (
 	"mail/internal/store"
 )
 
+type Watcher interface {
+	Watch(ctx context.Context, accessToken, topic string) error
+}
+
 type Server struct {
 	Cfg   config.Config
 	Store store.Store
 	Hub   *realtime.Hub
 	Auth  *auth.Service
+	Watch Watcher
+
+	watchMu sync.Mutex
+	watched map[string]time.Time
 }
 
 func New(cfg config.Config, st store.Store, hub *realtime.Hub, authSvc *auth.Service) *Server {
@@ -71,6 +82,8 @@ func (s *Server) Engine() *gin.Engine {
 
 		authed.GET("/opens", s.listOpens)
 		authed.POST("/opens/tokens", s.createOpenToken)
+
+		authed.GET("/token", s.accessToken)
 	}
 
 	return r

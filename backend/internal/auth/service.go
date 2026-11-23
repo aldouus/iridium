@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -35,6 +36,10 @@ func New(st store.Identity, google Google, appURL string) *Service {
 }
 
 func (s *Service) Start(intent, userID string) (string, error) {
+	return s.StartRedirect(intent, userID, "")
+}
+
+func (s *Service) StartRedirect(intent, userID, redirect string) (string, error) {
 	if s.Google == nil {
 		return "", fmt.Errorf("google oauth is not configured")
 	}
@@ -47,37 +52,63 @@ func (s *Service) Start(intent, userID string) (string, error) {
 	if intent == IntentAdd && userID == "" {
 		return "", fmt.Errorf("sign in before adding an account")
 	}
+	redir, err := LoopbackRedirect(redirect)
+	if err != nil {
+		return "", err
+	}
 	req := domain.AuthRequest{
 		State:     domain.NewID(),
 		Verifier:  oauth2.GenerateVerifier(),
 		Intent:    intent,
 		UserID:    userID,
 		ExpiresAt: time.Now().Add(authTTL).Unix(),
+		Redirect:  redir,
 	}
 	s.Store.PutAuthRequest(req)
 	return s.Google.AuthURL(req.State, req.Verifier), nil
 }
 
-func (s *Service) Finish(ctx context.Context, state, code string) (domain.Session, domain.User, error) {
+// LoopbackRedirect accepts an empty URL or an http URL on localhost.
+// Anything else is rejected so the OAuth code cannot be sent off-box.
+func LoopbackRedirect(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Scheme != "http" || u.User != nil {
+		return "", fmt.Errorf("redirect must be a loopback http url")
+	}
+	host := u.Hostname()
+	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return "", fmt.Errorf("redirect must be a loopback http url")
+	}
+	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
+		return "", fmt.Errorf("redirect must be a loopback http url")
+	}
+	return u.String(), nil
+}
+
+func (s *Service) Finish(ctx context.Context, state, code string) (domain.Session, domain.User, string, error) {
 	if s.Google == nil {
-		return domain.Session{}, domain.User{}, fmt.Errorf("google oauth is not configured")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("google oauth is not configured")
 	}
 	if state == "" || code == "" {
-		return domain.Session{}, domain.User{}, fmt.Errorf("invalid or expired oauth state")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("invalid or expired oauth state")
 	}
 	req, ok := s.Store.TakeAuthRequest(state)
 	if !ok || req.ExpiresAt < time.Now().Unix() {
-		return domain.Session{}, domain.User{}, fmt.Errorf("invalid or expired oauth state")
+		return domain.Session{}, domain.User{}, "", fmt.Errorf("invalid or expired oauth state")
 	}
 	tok, profile, err := s.Google.Exchange(ctx, code, req.Verifier)
 	if err != nil {
-		return domain.Session{}, domain.User{}, err
+		return domain.Session{}, domain.User{}, req.Redirect, err
 	}
 	email := normalizeEmail(profile.Email)
 
 	user, err := s.resolveUser(req, email)
 	if err != nil {
-		return domain.Session{}, domain.User{}, err
+		return domain.Session{}, domain.User{}, req.Redirect, err
 	}
 
 	s.upsertAccount(user.ID, profile, tok)
@@ -86,7 +117,7 @@ func (s *Service) Finish(ctx context.Context, state, code string) (domain.Sessio
 		UserID:    user.ID,
 		ExpiresAt: time.Now().Add(sessionTTL).Unix(),
 	})
-	return sess, user, nil
+	return sess, user, req.Redirect, nil
 }
 
 func (s *Service) resolveUser(req domain.AuthRequest, email string) (domain.User, error) {

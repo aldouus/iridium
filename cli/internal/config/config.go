@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"iridium/internal/theme"
 )
@@ -13,6 +14,7 @@ type Config struct {
 	ThemeFile string `json:"theme_file"`
 	ClientID  string `json:"client_id"`
 	ClientSec string `json:"client_secret"`
+	Backend   string `json:"backend"`
 	Demo      bool   `json:"demo"`
 }
 
@@ -45,6 +47,12 @@ func Load() Config {
 	if os.Getenv("IRIDIUM_DEMO") == "1" {
 		cfg.Demo = true
 	}
+	if v := os.Getenv("IRIDIUM_BACKEND"); v != "" {
+		cfg.Backend = v
+	}
+	if cfg.Backend == "" {
+		cfg.Backend = "http://127.0.0.1:8081"
+	}
 	return cfg
 }
 
@@ -55,6 +63,24 @@ func (c Config) ResolveTheme() (theme.Theme, error) {
 	return theme.Named(c.Theme)
 }
 
-func TokenPath() string { return filepath.Join(Dir(), "token.json") }
+func TokenPath() string   { return filepath.Join(Dir(), "token.json") }
+func SessionPath() string { return filepath.Join(Dir(), "session.json") }
+
+func MailDir() string { return filepath.Join(Dir(), "mail") }
+
+func MailboxPath(email string) string {
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_', r == '@':
+			return r
+		default:
+			return '_'
+		}
+	}, strings.ToLower(email))
+	if safe == "" {
+		safe = "account"
+	}
+	return filepath.Join(MailDir(), safe+".db")
+}
 
 func EnsureDir() error { return os.MkdirAll(Dir(), 0o700) }

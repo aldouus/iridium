@@ -22,7 +22,7 @@ func TestLoginThenAddSecondAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess, user, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
+	sess, user, _, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestLoginThenAddSecondAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, user2, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
+	_, user2, _, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +60,14 @@ func TestCannotAddAccountOwnedBySomeoneElse(t *testing.T) {
 	}}, "")
 
 	authURL, _ := svc.Start(IntentLogin, "")
-	_, userA, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
+	_, userA, _, err := svc.Finish(context.Background(), mustState(t, authURL), "code")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	userB := st.PutUser(domain.User{CreatedAt: time.Now().UnixMilli()})
 	authURL, _ = svc.Start(IntentAdd, userB.ID)
-	if _, _, err := svc.Finish(context.Background(), mustState(t, authURL), "code"); err == nil {
+	if _, _, _, err := svc.Finish(context.Background(), mustState(t, authURL), "code"); err == nil {
 		t.Fatal("expected error attaching someone else's account")
 	}
 	if !svc.Owns(userA.ID, "shared@x.com") {
@@ -126,7 +126,7 @@ func TestTokenRoundTripWithBox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, user, err := svc.Finish(context.Background(), mustState(t, url), "code")
+	_, user, _, err := svc.Finish(context.Background(), mustState(t, url), "code")
 	if err != nil {
 		t.Fatal(err)
 	}

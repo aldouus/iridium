@@ -84,6 +84,17 @@ func DecodeThread(raw []byte) (Thread, error) {
 	if th.Body == "" {
 		th.Body = th.Snippet
 	}
+	seen := map[string]bool{}
+	for _, m := range doc.Messages {
+		for _, id := range m.LabelIDs {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			th.Labels = append(th.Labels, id)
+		}
+	}
+	Derive(&th)
 	return th, nil
 }
 

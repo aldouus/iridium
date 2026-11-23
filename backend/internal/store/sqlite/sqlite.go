@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -73,7 +74,8 @@ CREATE TABLE IF NOT EXISTS auth_requests (
   verifier TEXT NOT NULL,
   intent TEXT NOT NULL,
   user_id TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  redirect TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS exchanges (
   code TEXT PRIMARY KEY,
@@ -158,7 +160,13 @@ CREATE TABLE IF NOT EXISTS outbox (
   PRIMARY KEY (account_id, id)
 );
 `)
-	return err
+	if err != nil {
+		return err
+	}
+	if _, alterErr := d.sql.Exec(`ALTER TABLE auth_requests ADD COLUMN redirect TEXT NOT NULL DEFAULT ''`); alterErr != nil && !strings.Contains(alterErr.Error(), "duplicate column") {
+		return alterErr
+	}
+	return nil
 }
 
 func (d *DB) PutUser(u domain.User) domain.User {
@@ -199,14 +207,14 @@ func (d *DB) DeleteSession(token string) bool {
 }
 
 func (d *DB) PutAuthRequest(r domain.AuthRequest) {
-	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO auth_requests(state, verifier, intent, user_id, expires_at) VALUES(?, ?, ?, ?, ?)`,
-		r.State, r.Verifier, r.Intent, r.UserID, r.ExpiresAt)
+	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO auth_requests(state, verifier, intent, user_id, expires_at, redirect) VALUES(?, ?, ?, ?, ?, ?)`,
+		r.State, r.Verifier, r.Intent, r.UserID, r.ExpiresAt, r.Redirect)
 }
 
 func (d *DB) TakeAuthRequest(state string) (domain.AuthRequest, bool) {
 	var r domain.AuthRequest
-	err := d.sql.QueryRow(`SELECT state, verifier, intent, user_id, expires_at FROM auth_requests WHERE state = ?`, state).
-		Scan(&r.State, &r.Verifier, &r.Intent, &r.UserID, &r.ExpiresAt)
+	err := d.sql.QueryRow(`SELECT state, verifier, intent, user_id, expires_at, redirect FROM auth_requests WHERE state = ?`, state).
+		Scan(&r.State, &r.Verifier, &r.Intent, &r.UserID, &r.ExpiresAt, &r.Redirect)
 	if err != nil {
 		return domain.AuthRequest{}, false
 	}
