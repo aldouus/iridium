@@ -92,7 +92,63 @@ func formatAddrs(list []Addr) string {
 	return strings.Join(parts, ", ")
 }
 
-// EmailOf returns the first address in a header, lowercased.
+// Contacts returns unique mailboxes seen on threads, skipping self and names
+// that are not email addresses.
+func Contacts(threads []Thread, self []string) []Addr {
+	mine := map[string]bool{}
+	for _, s := range self {
+		for _, a := range ParseList(s) {
+			if k := a.key(); strings.Contains(k, "@") {
+				mine[k] = true
+			}
+		}
+		if k := strings.ToLower(strings.TrimSpace(s)); strings.Contains(k, "@") {
+			mine[k] = true
+		}
+	}
+	seen := map[string]bool{}
+	var out []Addr
+	add := func(s string) {
+		for _, a := range ParseList(s) {
+			k := a.key()
+			if !strings.Contains(k, "@") || mine[k] || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, a)
+		}
+	}
+	for _, t := range threads {
+		add(t.Sender)
+		add(t.LastFrom)
+		add(t.ReplyTo)
+		add(t.To)
+		add(t.Cc)
+		add(t.LastTo)
+		add(t.LastCc)
+	}
+	return out
+}
+
+// MatchContacts returns addresses whose name or email contains query.
+func MatchContacts(have []Addr, query string, limit int) []Addr {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" || limit <= 0 {
+		return nil
+	}
+	var out []Addr
+	for _, a := range have {
+		blob := strings.ToLower(a.Name + " " + a.Email)
+		if strings.Contains(blob, q) {
+			out = append(out, a)
+			if len(out) == limit {
+				break
+			}
+		}
+	}
+	return out
+}
+
 func EmailOf(s string) string {
 	list := ParseList(s)
 	if len(list) == 0 {
@@ -224,6 +280,7 @@ func BuildRaw(req SendReq) ([]byte, error) {
 	writeHdr("From", req.From)
 	writeHdr("To", req.To)
 	writeHdr("Cc", req.Cc)
+	writeHdr("Bcc", req.Bcc)
 	writeHdr("Subject", encodeHeader(req.Subject))
 	if id := angle(req.InReplyTo); id != "" && !req.Forward {
 		writeHdr("In-Reply-To", id)

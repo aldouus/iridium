@@ -60,6 +60,18 @@ func TestRelabelMoveDropsInbox(t *testing.T) {
 	}
 }
 
+func TestLinkWrapKeepsFullTarget(t *testing.T) {
+	url := "https://ex.test/" + strings.Repeat("a", 40)
+	got := LinkWrap("go "+url, 16)
+	if strings.Count(got, "\x1b]8;;"+url+"\x1b\\") < 2 {
+		t.Fatalf("wrapped link is not selectable on every line:\n%s", got)
+	}
+	name := OSCWrap("report.pdf", strings.Repeat("report.pdf ", 4), 10)
+	if strings.Count(name, "\x1b]8;;report.pdf\x1b\\") < 2 {
+		t.Fatalf("wrapped name:\n%s", name)
+	}
+}
+
 func TestHTTPLinks(t *testing.T) {
 	got := HTTPLinks("see https://ex.test/a, and https://ex.test/a")
 	if len(got) != 1 || got[0] != "https://ex.test/a" {

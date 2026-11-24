@@ -78,6 +78,7 @@ type SendReq struct {
 	From        string
 	To          string
 	Cc          string
+	Bcc         string
 	Subject     string
 	Body        string
 	ReplyAll    bool

@@ -7,6 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Snippet is a saved reply stored on the backend.
@@ -80,6 +83,160 @@ func HTTPLinks(s string) []string {
 		out = append(out, u)
 	}
 	return out
+}
+
+// LinkWrap wraps s to width. Every visual piece of a URL is an OSC 8 link to
+// the full URL, so a wrap does not leave only the first line selectable.
+func LinkWrap(s string, width int) string {
+	if width < 1 {
+		width = 1
+	}
+	s = soften(s)
+	var b strings.Builder
+	col := 0
+	nl := func() {
+		b.WriteByte('\n')
+		col = 0
+	}
+	writeRunes := func(text string) {
+		for _, r := range text {
+			if r == '\n' {
+				nl()
+				continue
+			}
+			w := cells(r)
+			if w == 0 {
+				continue
+			}
+			if col > 0 && col+w > width {
+				nl()
+			}
+			b.WriteRune(r)
+			col += w
+		}
+	}
+	writeLink := func(full string) {
+		full = strings.ReplaceAll(full, "\x1b", "")
+		left := full
+		for len(left) > 0 {
+			if col >= width {
+				nl()
+			}
+			chunk := takeCells(left, width-col)
+			if chunk == "" {
+				nl()
+				continue
+			}
+			b.WriteString("\x1b]8;;" + full + "\x1b\\")
+			b.WriteString(chunk)
+			b.WriteString("\x1b]8;;\x1b\\")
+			col += ansi.StringWidth(chunk)
+			left = left[len(chunk):]
+		}
+	}
+	rest := s
+	for {
+		loc := linkRE.FindStringIndex(rest)
+		if loc == nil {
+			writeRunes(rest)
+			return b.String()
+		}
+		writeRunes(rest[:loc[0]])
+		raw := rest[loc[0]:loc[1]]
+		url := strings.TrimRight(raw, ".,);]")
+		writeLink(url)
+		writeRunes(raw[len(url):])
+		rest = rest[loc[1]:]
+	}
+}
+
+// OSCWrap wraps text to width and tags every visual line with target, so a
+// wrapped attachment name or URL stays one selectable link.
+func OSCWrap(target, text string, width int) string {
+	if width < 1 {
+		width = 1
+	}
+	target = strings.ReplaceAll(target, "\x1b", "")
+	text = soften(text)
+	var b strings.Builder
+	col := 0
+	open := func() {
+		if target != "" {
+			b.WriteString("\x1b]8;;" + target + "\x1b\\")
+		}
+	}
+	close := func() {
+		if target != "" {
+			b.WriteString("\x1b]8;;\x1b\\")
+		}
+	}
+	for _, r := range text {
+		if r == '\n' {
+			if col > 0 {
+				close()
+			}
+			b.WriteByte('\n')
+			col = 0
+			continue
+		}
+		w := cells(r)
+		if w == 0 {
+			continue
+		}
+		if col > 0 && col+w > width {
+			close()
+			b.WriteByte('\n')
+			col = 0
+		}
+		if col == 0 {
+			open()
+		}
+		b.WriteRune(r)
+		col += w
+	}
+	if col > 0 {
+		close()
+	}
+	return b.String()
+}
+
+func soften(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	s = strings.ReplaceAll(s, "\t", "    ")
+	return s
+}
+
+func cells(r rune) int {
+	if r == '\n' || r < 0x20 || r == 0x7f {
+		return 0
+	}
+	n := ansi.StringWidth(string(r))
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func takeCells(s string, n int) string {
+	if n <= 0 || s == "" {
+		return ""
+	}
+	i, c := 0, 0
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		w := cells(r)
+		if w == 0 {
+			i += size
+			continue
+		}
+		if c+w > n {
+			break
+		}
+		i += size
+		c += w
+	}
+	return s[:i]
 }
 
 // ApplyTracking rewrites URLs to tracked links and appends an open pixel.

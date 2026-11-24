@@ -193,7 +193,8 @@ func (m Model) handleList(k string) (tea.Model, tea.Cmd) {
 		if cur := m.current(); cur != nil {
 			if strings.HasPrefix(cur.ID, "cal:") || strings.HasPrefix(cur.ID, "chat:") {
 				m.thread = *cur
-				m.vp.SetContent(threadBody(*cur))
+				m.fileIdx = -1
+				m = m.layoutThreadViewport()
 				m.vp.GotoTop()
 				m.screen = screenThread
 				return m, nil
@@ -268,7 +269,18 @@ func (m Model) handleThread(k string) (tea.Model, tea.Cmd) {
 		m.screen = screenList
 		return m, m.loadList
 	case keys.Open:
+		if m.fileIdx >= 0 && m.fileIdx < len(m.thread.Attachments) {
+			return m, m.saveFile()
+		}
 		return m, m.openCompose(composeReplyAll)
+	case keys.NextSplit:
+		if len(m.thread.Attachments) > 0 {
+			m.cycleFile(1)
+			y := m.vp.YOffset
+			m = m.layoutThreadViewport()
+			m.vp.YOffset = y
+		}
+		return m, nil
 	case keys.Reply:
 		return m, m.openCompose(composeReply)
 	case keys.Forward:
@@ -339,6 +351,10 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if k == keys.Back {
+		if m.recipientFocus() && len(m.composeSuggest) > 0 {
+			m.composeSuggest = nil
+			return m, nil
+		}
 		m.leaveCompose()
 		return m, nil
 	}
@@ -369,12 +385,37 @@ func (m Model) handleCompose(msg tea.KeyMsg, k string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if k == keys.NextSplit {
+		if m.acceptSuggest() {
+			return m, nil
+		}
 		m.cycleFocus(1)
 		return m, nil
 	}
 	if k == keys.PrevSplit {
 		m.cycleFocus(-1)
 		return m, nil
+	}
+	if m.composeFocus == fieldFrom {
+		switch k {
+		case "left", "up":
+			m.cycleFromDir(-1)
+		case "right", "down", keys.Open:
+			m.cycleFromDir(1)
+		}
+		return m, nil
+	}
+	if m.recipientFocus() && len(m.composeSuggest) > 0 {
+		switch k {
+		case "up":
+			m.moveSuggest(-1)
+			return m, nil
+		case "down":
+			m.moveSuggest(1)
+			return m, nil
+		case keys.Open:
+			m.acceptSuggest()
+			return m, nil
+		}
 	}
 	if m.composeFocus != fieldBody {
 		m.editHeader(msg, k)
@@ -410,13 +451,15 @@ func (m *Model) acceptPaste(text string) {
 func (m *Model) insertText(text string) {
 	switch m.composeFocus {
 	case fieldFrom:
-		m.composeFrom += text
-		m.headerEdited = true
+		return
 	case fieldTo:
 		m.composeTo += text
 		m.headerEdited = true
 	case fieldCc:
 		m.composeCc += text
+		m.headerEdited = true
+	case fieldBcc:
+		m.composeBcc += text
 		m.headerEdited = true
 	case fieldSubject:
 		m.composeSubj += text
@@ -424,6 +467,7 @@ func (m *Model) insertText(text string) {
 	default:
 		m.compose.InsertString(text)
 	}
+	m.refreshSuggest()
 }
 
 func (m *Model) editHeader(msg tea.KeyMsg, k string) {
@@ -435,22 +479,24 @@ func (m *Model) editHeader(msg tea.KeyMsg, k string) {
 		r := []rune(*field)
 		*field = string(r[:len(r)-1])
 		m.headerEdited = true
+		m.refreshSuggest()
 		return
 	}
 	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
 		*field += string(msg.Runes)
 		m.headerEdited = true
+		m.refreshSuggest()
 	}
 }
 
 func (m *Model) headerField() *string {
 	switch m.composeFocus {
-	case fieldFrom:
-		return &m.composeFrom
 	case fieldTo:
 		return &m.composeTo
 	case fieldCc:
 		return &m.composeCc
+	case fieldBcc:
+		return &m.composeBcc
 	case fieldSubject:
 		return &m.composeSubj
 	default:
@@ -459,12 +505,14 @@ func (m *Model) headerField() *string {
 }
 
 func (m *Model) cycleFocus(delta int) {
-	n := 5
+	n := 6
 	v := (int(m.composeFocus) + delta) % n
 	if v < 0 {
 		v += n
 	}
 	m.composeFocus = composeField(v)
+	m.composeSuggest = nil
+	m.suggestIdx = 0
 	if m.composeFocus == fieldBody {
 		m.compose.Focus()
 	} else {
@@ -473,19 +521,108 @@ func (m *Model) cycleFocus(delta int) {
 }
 
 func (m *Model) cycleFrom() {
-	if len(m.aliases) == 0 {
+	m.cycleFromDir(1)
+}
+
+func (m *Model) cycleFromDir(delta int) {
+	choices := m.fromChoices()
+	if len(choices) == 0 {
 		return
 	}
 	cur := mail.EmailOf(m.composeFrom)
 	idx := 0
-	for i, a := range m.aliases {
+	for i, a := range choices {
 		if strings.EqualFold(a.Email, cur) {
-			idx = (i + 1) % len(m.aliases)
+			idx = i
 			break
 		}
 	}
-	m.composeFrom = m.aliases[idx].Format()
+	idx = (idx + delta) % len(choices)
+	if idx < 0 {
+		idx += len(choices)
+	}
+	m.composeFrom = choices[idx].Format()
 	m.headerEdited = true
+}
+
+func (m Model) fromChoices() []mail.Alias {
+	if len(m.aliases) > 0 {
+		return m.aliases
+	}
+	if m.selfEmail != "" {
+		return []mail.Alias{{Email: m.selfEmail, Primary: true}}
+	}
+	return nil
+}
+
+func (m Model) recipientFocus() bool {
+	return m.composeFocus == fieldTo || m.composeFocus == fieldCc || m.composeFocus == fieldBcc
+}
+
+func (m Model) contacts() []mail.Addr {
+	threads := append([]mail.Thread(nil), m.list...)
+	if m.thread.ID != "" {
+		threads = append(threads, m.thread)
+	}
+	return mail.Contacts(threads, m.selfAddrs())
+}
+
+func (m *Model) refreshSuggest() {
+	m.composeSuggest = nil
+	m.suggestIdx = 0
+	if !m.recipientFocus() {
+		return
+	}
+	field := m.headerField()
+	if field == nil {
+		return
+	}
+	token := currentToken(*field)
+	if token == "" {
+		return
+	}
+	m.composeSuggest = mail.MatchContacts(m.contacts(), token, 5)
+}
+
+func currentToken(s string) string {
+	if i := strings.LastIndex(s, ","); i >= 0 {
+		return strings.TrimSpace(s[i+1:])
+	}
+	return strings.TrimSpace(s)
+}
+
+func (m *Model) acceptSuggest() bool {
+	if len(m.composeSuggest) == 0 {
+		return false
+	}
+	if m.suggestIdx < 0 || m.suggestIdx >= len(m.composeSuggest) {
+		m.suggestIdx = 0
+	}
+	field := m.headerField()
+	if field == nil {
+		return false
+	}
+	addr := m.composeSuggest[m.suggestIdx]
+	base := ""
+	if i := strings.LastIndex(*field, ","); i >= 0 {
+		base = strings.TrimSpace((*field)[:i]) + ", "
+	}
+	*field = base + addr.String() + ", "
+	m.headerEdited = true
+	m.composeSuggest = nil
+	m.suggestIdx = 0
+	return true
+}
+
+func (m *Model) moveSuggest(delta int) {
+	n := len(m.composeSuggest)
+	if n == 0 {
+		return
+	}
+	m.suggestIdx = (m.suggestIdx + delta) % n
+	if m.suggestIdx < 0 {
+		m.suggestIdx += n
+	}
 }
 
 func (m Model) readClip() tea.Cmd {
@@ -567,6 +704,7 @@ func (m Model) outgoing(andDone, draft bool) mail.SendReq {
 		From:        m.composeFrom,
 		To:          to,
 		Cc:          cc,
+		Bcc:         m.composeBcc,
 		Subject:     subj,
 		Body:        m.compose.Value(),
 		ReplyAll:    m.replyAll || m.composeKind == composeReplyAll,
@@ -635,11 +773,11 @@ func (m *Model) openCompose(kind composeKind) tea.Cmd {
 	m.screen = screenCompose
 	switch kind {
 	case composeNew:
-		m.composeTo, m.composeCc, m.composeSubj = "", "", ""
+		m.composeTo, m.composeCc, m.composeBcc, m.composeSubj = "", "", "", ""
 		m.composeFocus = fieldTo
 		m.compose.SetValue("")
 	case composeForward:
-		m.composeTo, m.composeCc = "", ""
+		m.composeTo, m.composeCc, m.composeBcc = "", "", ""
 		m.composeSubj = mail.Subject(m.thread.Subject, true)
 		m.composeFocus = fieldTo
 		m.compose.SetValue(forwardQuote(m.thread))
@@ -650,13 +788,17 @@ func (m *Model) openCompose(kind composeKind) tea.Cmd {
 		}
 	default:
 		m.composeTo, m.composeCc = mail.Reply(m.selfAddrs(), m.thread, kind == composeReplyAll)
+		m.composeBcc = ""
 		m.composeSubj = mail.Subject(m.thread.Subject, false)
 		m.composeFocus = fieldBody
 		m.compose.SetValue("")
 	}
+	m.composeSuggest = nil
+	m.suggestIdx = 0
 	if m.composeFrom == "" {
 		m.composeFrom = m.defaultFrom()
 	}
+	*m = m.layoutCompose()
 	if m.composeFocus == fieldBody {
 		m.compose.Focus()
 	} else {
@@ -666,6 +808,49 @@ func (m *Model) openCompose(kind composeKind) tea.Cmd {
 		return m.loadAccount()
 	}
 	return nil
+}
+
+func (m *Model) cycleFile(delta int) {
+	n := len(m.thread.Attachments)
+	if n == 0 {
+		return
+	}
+	if m.fileIdx < 0 {
+		if delta < 0 {
+			m.fileIdx = n - 1
+		} else {
+			m.fileIdx = 0
+		}
+		return
+	}
+	m.fileIdx = (m.fileIdx + delta) % n
+	if m.fileIdx < 0 {
+		m.fileIdx += n
+	}
+}
+
+func (m Model) saveFile() tea.Cmd {
+	if m.fileIdx < 0 || m.fileIdx >= len(m.thread.Attachments) {
+		return nil
+	}
+	idx := m.fileIdx
+	a := m.thread.Attachments[idx]
+	id := m.thread.ID
+	dir := m.saveDir
+	return func() tea.Msg {
+		if len(a.Data) == 0 && m.store != nil && id != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if th, err := m.store.Get(ctx, id); err == nil && idx < len(th.Attachments) {
+				a = th.Attachments[idx]
+			}
+		}
+		path, err := mail.SaveAttachment(a, dir)
+		if err != nil {
+			return statusMsg(err.Error())
+		}
+		return statusMsg("saved " + path)
+	}
 }
 
 func forwardQuote(t mail.Thread) string {
@@ -755,8 +940,13 @@ func (m Model) openPrompt(kind string) (tea.Model, tea.Cmd) {
 }
 
 func accountKey(k string) (int, bool) {
-	if len(k) == 6 && k[:5] == "ctrl+" && k[5] >= '1' && k[5] <= '9' {
-		return int(k[5] - '1'), true
+	for _, prefix := range []string{"ctrl+", "alt+"} {
+		if strings.HasPrefix(k, prefix) && len(k) == len(prefix)+1 {
+			d := k[len(prefix)]
+			if d >= '1' && d <= '9' {
+				return int(d - '1'), true
+			}
+		}
 	}
 	return 0, false
 }

@@ -13,7 +13,7 @@ A keyboard-first, offline-capable Gmail client. The mailbox lives on the device.
 
 - Gmail / Google Workspace first.
 - Multiple accounts per user. No unified inbox. Switch with `Ctrl+1..9` (Mac) / `Alt+1..9` (Windows). Add each account per device.
-- Aliases, send-as, and Gmail delegation.
+- Aliases and send-as. No Gmail delegation.
 
 ## Constraints
 

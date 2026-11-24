@@ -2,10 +2,15 @@ package ui
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"iridium/internal/config"
 	"iridium/internal/mail"
@@ -88,6 +93,26 @@ func TestEnterOpensThreadAndEscReturns(t *testing.T) {
 	m = next.(Model)
 	if m.screen != screenList {
 		t.Fatalf("back %d", m.screen)
+	}
+}
+
+func TestThreadIsCenteredLetter(t *testing.T) {
+	m := testModel()
+	m.screen = screenThread
+	m.width, m.height = 120, 40
+	m.thread = mail.Thread{Subject: "Notes from Tuesday", Sender: "Ada Lovelace", Body: "hello from the page"}
+	m = m.layoutThreadViewport()
+	v := m.View()
+	if !strings.Contains(v, "Notes from Tuesday") || !strings.Contains(v, "hello from the page") {
+		t.Fatalf("missing letter:\n%s", v)
+	}
+	if !strings.Contains(v, "│") {
+		t.Fatalf("no frame:\n%s", v)
+	}
+	for _, ln := range strings.Split(v, "\n") {
+		if strings.Contains(ln, "│") && !strings.HasPrefix(ln, " ") {
+			t.Fatalf("frame is not centered: %q", ln)
+		}
 	}
 }
 
@@ -327,5 +352,241 @@ func TestComposeSendsReplyAll(t *testing.T) {
 	m = next.(Model)
 	if store.Last.Body != "looks good" || !store.Last.ReplyAll {
 		t.Fatalf("%+v", store.Last)
+	}
+}
+
+func TestLightPageDimsGray(t *testing.T) {
+	prev := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	lipgloss.SetHasDarkBackground(false)
+	t.Cleanup(func() {
+		lipgloss.SetColorProfile(prev)
+		lipgloss.SetHasDarkBackground(true)
+	})
+	m := testModel()
+	m.width, m.height = 80, 24
+	m.thread = mail.Thread{Subject: "Hi", Sender: "Ada <ada@x>", To: "you@local", Body: "hello"}
+	doc := m.threadDocument()
+	if strings.Contains(doc, "22;22;22") {
+		t.Fatal("dim wash is nearly black")
+	}
+	if !strings.Contains(doc, "211;211;211") && !strings.Contains(doc, "212;212;212") {
+		t.Fatalf("expected light gray dim, got:\n%s", doc)
+	}
+	if !strings.Contains(doc, "26;26;26") {
+		t.Fatal("body text is not dark")
+	}
+	widths := map[int]struct{}{}
+	for _, ln := range strings.Split(doc, "\n") {
+		widths[lipgloss.Width(ln)] = struct{}{}
+	}
+	if len(widths) != 1 {
+		t.Fatalf("frame lines are not one width: %v", widths)
+	}
+}
+
+func TestPreviewReflowsToWindow(t *testing.T) {
+	body := "Join: https://teams.microsoft.com/meet/" + strings.Repeat("a", 90) + "\n" +
+		"id\t181\t437\t516\n" +
+		"Need help?<https://aka.ms/" + strings.Repeat("b", 140) + ">"
+	for _, width := range []int{48, 80, 120} {
+		m := testModel()
+		m.width, m.height = width, 28
+		m.screen = screenThread
+		m.thread = mail.Thread{
+			Subject: "Meet", Sender: "Pat <p@x>", To: "you@local", Body: body,
+			Attachments: []mail.Attachment{{Filename: "invite.ics"}},
+		}
+		m = m.layoutThreadViewport()
+		for i, ln := range strings.Split(m.View(), "\n") {
+			if n := ansi.StringWidth(ln); n > width {
+				t.Fatalf("width %d line %d is %d cells", width, i, n)
+			}
+		}
+		var col int
+		seen := false
+		for _, ln := range strings.Split(m.threadDocument(), "\n") {
+			plain := stripANSI(ln)
+			at := strings.Index(plain, "│")
+			if at < 0 {
+				continue
+			}
+			if !seen {
+				col, seen = at, true
+				continue
+			}
+			if at != col {
+				t.Fatalf("width %d border moved from %d to %d\n%s", width, col, at, plain)
+			}
+		}
+		if !seen {
+			t.Fatalf("width %d has no frame", width)
+		}
+	}
+}
+
+func TestPreviewOutlineIsClosed(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 100, 30
+	m.theme = theme.MonochromeLight()
+	m.styles = m.theme.Styles()
+	url := "https://ex.test/" + strings.Repeat("a", 90)
+	m.thread = mail.Thread{
+		Subject: "Notes", Sender: "Ada <ada@x>", To: "you@local",
+		Body: "see " + url, Attachments: []mail.Attachment{{Filename: "notes.txt"}},
+	}
+	doc := m.threadDocument()
+	var widths []int
+	for _, ln := range strings.Split(doc, "\n") {
+		plain := stripANSI(ln)
+		if strings.Contains(plain, "┌") || strings.Contains(plain, "│") || strings.Contains(plain, "└") {
+			widths = append(widths, visibleWidth(ln))
+		}
+	}
+	if len(widths) < 3 {
+		t.Fatalf("frame missing\n%s", doc)
+	}
+	for _, w := range widths[1:] {
+		if w != widths[0] {
+			t.Fatalf("outline widths %v", widths)
+		}
+	}
+	plain := stripANSI(doc)
+	if !strings.Contains(plain, "To") || !strings.Contains(plain, "you@local") || !strings.Contains(plain, "From") {
+		t.Fatal("header not separated")
+	}
+	if strings.Count(doc, "\x1b]8;;"+url+"\x1b\\") < 2 {
+		t.Fatal("wrapped link is only marked on the first line")
+	}
+	if !strings.HasPrefix(stripANSI(strings.Split(doc, "\n")[0]), " ") {
+		t.Fatal("frame is not centered on the dimmed page")
+	}
+}
+
+func TestAttachmentSave(t *testing.T) {
+	dir := t.TempDir()
+	m := testModel()
+	m.width, m.height = 80, 24
+	m.screen = screenThread
+	m.saveDir = dir
+	m.thread = mail.Thread{Subject: "Hi", Body: "x", Attachments: []mail.Attachment{{Filename: "note.txt", Data: []byte("hello")}}}
+	m = m.layoutThreadViewport()
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if m.fileIdx != 0 {
+		t.Fatalf("file %d", m.fileIdx)
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if cmd == nil {
+		t.Fatal("expected download")
+	}
+	next, _ = m.Update(cmd())
+	m = next.(Model)
+	got, err := os.ReadFile(filepath.Join(dir, "note.txt"))
+	if err != nil || string(got) != "hello" || !strings.Contains(m.status, "saved") {
+		t.Fatalf("status %q err %v got %q", m.status, err, got)
+	}
+}
+
+func TestPreviewFrameMatchesEmail(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 100, 40
+	m.screen = screenThread
+	m.thread = mail.Thread{Subject: "Hi", Sender: "Ada <ada@x>", Body: "one line"}
+	doc := m.threadDocument()
+	top, bot := -1, -1
+	for i, ln := range strings.Split(doc, "\n") {
+		plain := stripANSI(ln)
+		if top < 0 && strings.Contains(plain, "┌") {
+			top = i
+		}
+		if strings.Contains(plain, "└") {
+			bot = i
+		}
+	}
+	if top < 0 || bot <= top || bot-top > 14 {
+		t.Fatalf("short frame %d..%d\n%s", top, bot, doc)
+	}
+	m.thread.Body = strings.Repeat("line of the letter\n", 80)
+	m = m.layoutThreadViewport()
+	if strings.Contains(stripANSI(m.vp.View()), "└") {
+		t.Fatal("long email should overflow the page instead of ending inside it")
+	}
+	m.vp.GotoBottom()
+	if !strings.Contains(stripANSI(m.vp.View()), "└") {
+		t.Fatal("page scroll should reach the end of the frame")
+	}
+}
+
+func TestComposeFrameIsTopAligned(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 120, 40
+	m.screen = screenCompose
+	m.composeFocus = fieldTo
+	v := m.View()
+	if !strings.Contains(v, "Bcc") || !strings.Contains(v, "From") {
+		t.Fatalf("headers:\n%s", v)
+	}
+	idx := -1
+	for i, ln := range strings.Split(v, "\n") {
+		plain := stripANSI(ln)
+		if strings.Contains(plain, "┌") {
+			idx = i
+			if !strings.HasPrefix(plain, " ") {
+				t.Fatalf("not centered: %q", plain)
+			}
+			break
+		}
+	}
+	if idx < 0 || idx > 1 {
+		t.Fatalf("frame not top aligned, line %d\n%s", idx, v)
+	}
+}
+
+func TestFromCyclesAliases(t *testing.T) {
+	m := testModel()
+	m.screen = screenCompose
+	m.composeFocus = fieldFrom
+	m.aliases = []mail.Alias{{Name: "A", Email: "a@x"}, {Name: "B", Email: "b@y"}}
+	m.composeFrom = m.aliases[0].Format()
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	m = next.(Model)
+	if strings.Contains(m.composeFrom, "z") {
+		t.Fatalf("from stayed editable: %q", m.composeFrom)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	m = next.(Model)
+	if mail.EmailOf(m.composeFrom) != "b@y" {
+		t.Fatalf("from %q", m.composeFrom)
+	}
+	if !strings.Contains(m.View(), "b@y") {
+		t.Fatal("menu missing")
+	}
+}
+
+func TestRecipientCompletesFromContacts(t *testing.T) {
+	m := testModel()
+	m.screen = screenCompose
+	m.composeFocus = fieldTo
+	m.list = []mail.Thread{{Sender: "Ada Lovelace <ada@analytical.engine>", Subject: "Notes"}}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ada")})
+	m = next.(Model)
+	if len(m.composeSuggest) != 1 || m.composeTo != "ada" {
+		t.Fatalf("to %q suggest %+v", m.composeTo, m.composeSuggest)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	m = next.(Model)
+	if !strings.Contains(m.composeTo, "ada@analytical.engine") {
+		t.Fatalf("completed %q", m.composeTo)
+	}
+	m.composeFocus = fieldBcc
+	m.composeBcc = ""
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ada")})
+	m = next.(Model)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(Model)
+	if !strings.Contains(m.composeBcc, "ada@analytical.engine") {
+		t.Fatalf("bcc %q", m.composeBcc)
 	}
 }

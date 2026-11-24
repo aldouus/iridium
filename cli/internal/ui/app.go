@@ -32,6 +32,7 @@ const (
 	fieldFrom composeField = iota
 	fieldTo
 	fieldCc
+	fieldBcc
 	fieldSubject
 	fieldBody
 )
@@ -56,48 +57,53 @@ const (
 )
 
 type Model struct {
-	cfg          config.Config
-	theme        theme.Theme
-	styles       theme.Styles
-	store        mail.Store
-	screen       screen
-	overlay      overlay
-	width        int
-	height       int
-	split        mail.Split
-	filter       string
-	list         []mail.Thread
-	cursor       int
-	thread       mail.Thread
-	vp           viewport.Model
-	compose      textarea.Model
-	status       string
-	err          string
-	gChord       bool
-	authing      bool
-	selected     map[string]bool
-	cmdQuery     string
-	cmdIdx       int
-	searchQ      string
-	prompt       string
-	promptTo     string
-	replyAll     bool
-	forward      bool
-	composeKind  composeKind
-	composeTo    string
-	composeCc    string
-	composeSubj  string
-	composeFrom  string
-	composeFocus composeField
-	headerEdited bool
-	attachments  []mail.Attachment
-	aliases      []mail.Alias
-	selfEmail    string
-	prev         screen
-	lastID       string
-	lastAct      mail.Action
-	activeLabel  string
-	searchRemote bool
+	cfg            config.Config
+	theme          theme.Theme
+	styles         theme.Styles
+	store          mail.Store
+	screen         screen
+	overlay        overlay
+	width          int
+	height         int
+	split          mail.Split
+	filter         string
+	list           []mail.Thread
+	cursor         int
+	thread         mail.Thread
+	vp             viewport.Model
+	compose        textarea.Model
+	status         string
+	err            string
+	gChord         bool
+	authing        bool
+	selected       map[string]bool
+	cmdQuery       string
+	cmdIdx         int
+	searchQ        string
+	prompt         string
+	promptTo       string
+	replyAll       bool
+	forward        bool
+	composeKind    composeKind
+	composeTo      string
+	composeCc      string
+	composeBcc     string
+	composeSubj    string
+	composeSuggest []mail.Addr
+	suggestIdx     int
+	composeFrom    string
+	composeFocus   composeField
+	headerEdited   bool
+	attachments    []mail.Attachment
+	aliases        []mail.Alias
+	selfEmail      string
+	prev           screen
+	lastID         string
+	lastAct        mail.Action
+	activeLabel    string
+	searchRemote   bool
+	fileIdx        int
+	saveDir        string
 }
 
 func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Model {
@@ -113,6 +119,7 @@ func New(cfg config.Config, th theme.Theme, store mail.Store, signedIn bool) Mod
 		vp:       viewport.New(80, 20),
 		compose:  ta,
 		selected: map[string]bool{},
+		fileIdx:  -1,
 	}
 	if signedIn {
 		m.screen = screenList
@@ -333,10 +340,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-		m.vp.Width = max(20, msg.Width)
-		m.vp.Height = max(5, msg.Height-3)
-		m.compose.SetWidth(max(20, msg.Width-4))
-		m.compose.SetHeight(max(6, msg.Height/3))
+		m = m.layoutThreadViewport()
+		m = m.layoutCompose()
 		return m, nil
 	case listMsg:
 		if msg.err != nil {
@@ -355,7 +360,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.thread = msg.thread
-		m.vp.SetContent(threadBody(msg.thread))
+		m.fileIdx = -1
+		m = m.layoutThreadViewport()
 		m.vp.GotoTop()
 		m.screen = screenThread
 		return m, nil
@@ -460,22 +466,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func threadBody(t mail.Thread) string {
-	var b strings.Builder
-	b.WriteString(t.Subject)
-	b.WriteString("\n")
-	if t.Sender != "" {
-		b.WriteString("From  ")
-		b.WriteString(t.Sender)
-		b.WriteString("\n")
-	}
-	if t.To != "" {
-		b.WriteString("To    ")
-		b.WriteString(t.To)
-		b.WriteString("\n")
-	}
-	b.WriteString("\n")
-	b.WriteString(t.Body)
-	return b.String()
+	return strings.TrimRight(t.Body, "\n")
 }
 
 func (m Model) waitWake() tea.Cmd {
@@ -517,7 +508,10 @@ func (m Model) switchAccount(i int) (tea.Model, tea.Cmd) {
 	}
 	m.status = accs[i]
 	m.screen = screenList
-	return m, m.loadList
+	m.composeFrom = ""
+	m.selfEmail = ""
+	m.aliases = nil
+	return m, tea.Batch(m.loadList, m.loadAccount())
 }
 
 func (m Model) autoDraft() tea.Cmd {

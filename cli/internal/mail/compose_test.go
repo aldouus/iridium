@@ -217,3 +217,17 @@ func hasEmail(header, email string) bool {
 	}
 	return false
 }
+
+func TestMatchContacts(t *testing.T) {
+	threads := []Thread{{
+		Sender: "Ada Lovelace <ada@analytical.engine>",
+		To:     "You <you@local>, Bob <bob@y>",
+	}}
+	got := Contacts(threads, []string{"you@local"})
+	if len(MatchContacts(got, "ada", 5)) != 1 || len(MatchContacts(got, "bob", 5)) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	if len(MatchContacts(got, "you", 5)) != 0 {
+		t.Fatal("self should be excluded")
+	}
+}

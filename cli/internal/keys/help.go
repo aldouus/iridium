@@ -60,5 +60,5 @@ cycle from       ctrl+f
 paste image      ctrl+v
 drop attachment  ctrl+x
 next field       tab
-accounts         ctrl+1..9
+accounts         ctrl+1..9 / alt+1..9
 `
