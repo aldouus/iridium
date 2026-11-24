@@ -190,6 +190,7 @@ func (b *Box) Switch(email string) error {
 	}
 	b.db = db
 	b.sess.Account = email
+	b.sess.ForgetAccess()
 	b.syncer = NewGmailSync(b.sess)
 	return b.sess.Save()
 }

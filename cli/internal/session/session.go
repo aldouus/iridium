@@ -181,6 +181,17 @@ func (s *Session) Access(ctx context.Context) (string, error) {
 	return out.Access, nil
 }
 
+// ForgetAccess drops the cached Gmail token so the next sync is for the current account.
+func (s *Session) ForgetAccess() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.access = ""
+	s.exp = time.Time{}
+	s.mu.Unlock()
+}
+
 func (s *Session) Remind(ctx context.Context, threadID string, at time.Time) (string, error) {
 	var out struct {
 		ID string `json:"id"`

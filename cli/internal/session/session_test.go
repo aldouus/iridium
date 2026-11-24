@@ -126,3 +126,24 @@ func TestScheduleSnippetAndTrack(t *testing.T) {
 		t.Fatalf("%s %s %v", pixel, link, err)
 	}
 }
+
+func TestForgetAccessRefetchesForTheCurrentAccount(t *testing.T) {
+	var account string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		account = r.Header.Get("X-Account-Id")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "fresh",
+			"expires_at":   time.Now().Add(time.Hour).Unix(),
+		})
+	}))
+	defer srv.Close()
+	s := &Session{Backend: srv.URL, Token: "sess", Account: "b@x.com"}
+	s.access = "stale"
+	s.exp = time.Now().Add(time.Hour)
+	s.ForgetAccess()
+	got, err := s.Access(context.Background())
+	if err != nil || got != "fresh" || account != "b@x.com" {
+		t.Fatalf("got %s account %s err %v", got, account, err)
+	}
+}
+
