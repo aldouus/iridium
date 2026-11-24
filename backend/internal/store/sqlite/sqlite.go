@@ -11,11 +11,77 @@ import (
 	_ "modernc.org/sqlite"
 
 	"mail/internal/domain"
+	"mail/internal/secret"
 	"mail/internal/store"
 )
 
 type DB struct {
 	sql *sql.DB
+	box *secret.Box
+}
+
+// SetSealer encrypts snippet HTML and scheduled-send MIME at rest.
+// A nil box leaves those fields plaintext, which is the local-dev default.
+func (d *DB) SetSealer(box *secret.Box) { d.box = box }
+
+func (d *DB) seal(s string) string {
+	if d.box == nil {
+		return s
+	}
+	return d.box.Seal(s)
+}
+
+func (d *DB) open(s string) (string, bool) {
+	if s == "" || d.box == nil || !secret.Sealed(s) {
+		return s, true
+	}
+	plain, err := d.box.Open(s)
+	if err != nil {
+		return "", false
+	}
+	return plain, true
+}
+
+// SealMail rewrites plaintext snippet bodies and outbox MIME already on disk.
+func (d *DB) SealMail() error {
+	if d.box == nil {
+		return nil
+	}
+	if err := d.sealColumn("snippets", "body_html", "account_id", "id"); err != nil {
+		return err
+	}
+	return d.sealColumn("outbox", "raw", "account_id", "id")
+}
+
+func (d *DB) sealColumn(table, column, keyA, keyB string) error {
+	q := fmt.Sprintf("SELECT %s, %s, %s FROM %s", keyA, keyB, column, table)
+	rows, err := d.sql.Query(q)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	type row struct{ a, b, val string }
+	var pending []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.a, &r.b, &r.val); err != nil {
+			return err
+		}
+		if r.val == "" || secret.Sealed(r.val) {
+			continue
+		}
+		pending = append(pending, r)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	upd := fmt.Sprintf("UPDATE %s SET %s = ? WHERE %s = ? AND %s = ?", table, column, keyA, keyB)
+	for _, r := range pending {
+		if _, err := d.sql.Exec(upd, d.seal(r.val), r.a, r.b); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func Open(path string) (*DB, error) {
@@ -347,7 +413,7 @@ func (d *DB) DueOutbox(now int64) []domain.OutboxItem {
 		return nil
 	}
 	defer rows.Close()
-	return scanOutbox(rows)
+	return d.openOutbox(scanOutbox(rows))
 }
 
 func (d *DB) PendingAutoDrafts() []domain.AutoDraft {
@@ -415,6 +481,11 @@ func (d *DB) ListSnippets(accountID string) []domain.Snippet {
 		if err := rows.Scan(&s.AccountID, &s.ID, &s.Name, &s.BodyHTML, &s.Subject, &shared); err != nil {
 			continue
 		}
+		body, ok := d.open(s.BodyHTML)
+		if !ok {
+			continue
+		}
+		s.BodyHTML = body
 		s.Shared = shared != 0
 		out = append(out, s)
 	}
@@ -426,8 +497,16 @@ func (d *DB) GetSnippet(accountID, id string) (domain.Snippet, bool) {
 	var shared int
 	err := d.sql.QueryRow(`SELECT account_id, id, name, body_html, subject, shared FROM snippets WHERE account_id = ? AND id = ?`, accountID, id).
 		Scan(&s.AccountID, &s.ID, &s.Name, &s.BodyHTML, &s.Subject, &shared)
+	if err != nil {
+		return domain.Snippet{}, false
+	}
+	body, ok := d.open(s.BodyHTML)
+	if !ok {
+		return domain.Snippet{}, false
+	}
+	s.BodyHTML = body
 	s.Shared = shared != 0
-	return s, err == nil
+	return s, true
 }
 
 func (d *DB) PutSnippet(s domain.Snippet) domain.Snippet {
@@ -439,7 +518,7 @@ func (d *DB) PutSnippet(s domain.Snippet) domain.Snippet {
 		shared = 1
 	}
 	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO snippets(account_id, id, name, body_html, subject, shared) VALUES(?, ?, ?, ?, ?, ?)`,
-		s.AccountID, s.ID, s.Name, s.BodyHTML, s.Subject, shared)
+		s.AccountID, s.ID, s.Name, d.seal(s.BodyHTML), s.Subject, shared)
 	return s
 }
 
@@ -540,14 +619,22 @@ func (d *DB) ListOutbox(accountID string) []domain.OutboxItem {
 		return nil
 	}
 	defer rows.Close()
-	return scanOutbox(rows)
+	return d.openOutbox(scanOutbox(rows))
 }
 
 func (d *DB) GetOutbox(accountID, id string) (domain.OutboxItem, bool) {
 	var item domain.OutboxItem
 	err := d.sql.QueryRow(`SELECT account_id, id, thread_id, send_at, state, raw FROM outbox WHERE account_id = ? AND id = ?`, accountID, id).
 		Scan(&item.AccountID, &item.ID, &item.ThreadID, &item.SendAt, &item.State, &item.Raw)
-	return item, err == nil
+	if err != nil {
+		return domain.OutboxItem{}, false
+	}
+	raw, ok := d.open(item.Raw)
+	if !ok {
+		return domain.OutboxItem{}, false
+	}
+	item.Raw = raw
+	return item, true
 }
 
 func (d *DB) PutOutbox(item domain.OutboxItem) domain.OutboxItem {
@@ -558,7 +645,7 @@ func (d *DB) PutOutbox(item domain.OutboxItem) domain.OutboxItem {
 		item.State = "held"
 	}
 	_, _ = d.sql.Exec(`INSERT OR REPLACE INTO outbox(account_id, id, thread_id, send_at, state, raw) VALUES(?, ?, ?, ?, ?, ?)`,
-		item.AccountID, item.ID, item.ThreadID, item.SendAt, item.State, item.Raw)
+		item.AccountID, item.ID, item.ThreadID, item.SendAt, item.State, d.seal(item.Raw))
 	return item
 }
 
@@ -615,6 +702,19 @@ func scanDrafts(rows *sql.Rows) []domain.AutoDraft {
 			continue
 		}
 		out = append(out, dft)
+	}
+	return out
+}
+
+func (d *DB) openOutbox(items []domain.OutboxItem) []domain.OutboxItem {
+	out := make([]domain.OutboxItem, 0, len(items))
+	for _, item := range items {
+		raw, ok := d.open(item.Raw)
+		if !ok {
+			continue
+		}
+		item.Raw = raw
+		out = append(out, item)
 	}
 	return out
 }

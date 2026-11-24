@@ -13,6 +13,11 @@ import (
 
 const prefix = "enc:"
 
+// Sealed reports whether value was produced by Box.Seal.
+func Sealed(value string) bool {
+	return strings.HasPrefix(value, prefix)
+}
+
 // Box encrypts token material at rest. A nil Box is a no-op (local dev).
 type Box struct {
 	gcm cipher.AEAD

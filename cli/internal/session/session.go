@@ -367,11 +367,12 @@ func (s *Session) readOne(ctx context.Context) (mail.Wake, error) {
 		u.Scheme = "ws"
 	}
 	u.Path = "/v1/ws"
-	q := u.Query()
-	q.Set("token", s.Token)
-	u.RawQuery = q.Encode()
+	header := make(http.Header)
+	if s.Token != "" {
+		header.Set("Authorization", "Bearer "+s.Token)
+	}
 	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
-	conn, _, err := dialer.DialContext(ctx, u.String(), nil)
+	conn, _, err := dialer.DialContext(ctx, u.String(), header)
 	if err != nil {
 		return mail.Wake{}, err
 	}

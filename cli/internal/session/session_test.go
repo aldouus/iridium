@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/websocket"
+
 	"iridium/internal/config"
 )
 
@@ -147,3 +149,33 @@ func TestForgetAccessRefetchesForTheCurrentAccount(t *testing.T) {
 	}
 }
 
+func TestWakeSendsSessionInHeader(t *testing.T) {
+	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	var header, query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get("Authorization")
+		query = r.URL.RawQuery
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_ = conn.WriteJSON(map[string]string{"type": "mail.history", "account_id": "a@x.com"})
+	}))
+	defer srv.Close()
+
+	s := &Session{Backend: srv.URL, Token: "sess-secret"}
+	wake, err := s.readOne(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if header != "Bearer sess-secret" {
+		t.Fatalf("header %q", header)
+	}
+	if strings.Contains(query, "sess-secret") || strings.Contains(query, "token=") {
+		t.Fatalf("query %q", query)
+	}
+	if wake.Account != "a@x.com" {
+		t.Fatalf("%+v", wake)
+	}
+}

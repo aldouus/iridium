@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,13 +66,22 @@ func TestCreateAndListReminder(t *testing.T) {
 	}
 }
 
-func TestQueryTokenOnlyWorksOnWebsocket(t *testing.T) {
+func TestQueryTokenIsNotASession(t *testing.T) {
+	var log bytes.Buffer
+	gin.DefaultWriter = &log
+	t.Cleanup(func() { gin.DefaultWriter = os.Stdout })
+
 	s, token := testServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/v1/reminders?token="+token, nil)
-	w := httptest.NewRecorder()
-	s.Engine().ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Fatalf("query token on rest %d", w.Code)
+	for _, path := range []string{"/v1/reminders?token=" + token, "/v1/ws?token=" + token} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		s.Engine().ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("%s status %d", path, w.Code)
+		}
+	}
+	if strings.Contains(log.String(), token) {
+		t.Fatalf("session token was logged: %s", log.String())
 	}
 }
 

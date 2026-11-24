@@ -2,10 +2,12 @@ package sqlite
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"mail/internal/domain"
+	"mail/internal/secret"
 )
 
 func TestSQLiteRoundTrip(t *testing.T) {
@@ -44,6 +46,61 @@ func TestSQLiteRoundTrip(t *testing.T) {
 	}
 	if _, ok := db.GetSession(sess.Token); !ok {
 		t.Fatal("live session purged")
+	}
+}
+
+func TestSnippetAndOutboxAreSealed(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "mail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	box, err := secret.New("test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetSealer(box)
+
+	db.PutSnippet(domain.Snippet{AccountID: "a@x.com", ID: "s1", Name: "hi", BodyHTML: "<p>secret body</p>"})
+	db.PutOutbox(domain.OutboxItem{AccountID: "a@x.com", ID: "o1", ThreadID: "t", SendAt: 1, Raw: "MIME secret"})
+
+	var body, raw string
+	if err := db.sql.QueryRow(`SELECT body_html FROM snippets WHERE id = ?`, "s1").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.sql.QueryRow(`SELECT raw FROM outbox WHERE id = ?`, "o1").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if !secret.Sealed(body) || strings.Contains(body, "secret body") {
+		t.Fatalf("snippet stored as %q", body)
+	}
+	if !secret.Sealed(raw) || strings.Contains(raw, "MIME secret") {
+		t.Fatalf("outbox stored as %q", raw)
+	}
+	got, ok := db.GetSnippet("a@x.com", "s1")
+	if !ok || got.BodyHTML != "<p>secret body</p>" {
+		t.Fatalf("snippet read %+v %v", got, ok)
+	}
+	item, ok := db.GetOutbox("a@x.com", "o1")
+	if !ok || item.Raw != "MIME secret" {
+		t.Fatalf("outbox read %+v %v", item, ok)
+	}
+
+	if _, err := db.sql.Exec(`INSERT INTO snippets(account_id, id, name, body_html, subject, shared) VALUES('a@x.com', 's2', 'old', '<p>legacy</p>', '', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SealMail(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.sql.QueryRow(`SELECT body_html FROM snippets WHERE id = ?`, "s2").Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !secret.Sealed(body) || strings.Contains(body, "legacy") {
+		t.Fatalf("legacy snippet stored as %q", body)
+	}
+	got, ok = db.GetSnippet("a@x.com", "s2")
+	if !ok || got.BodyHTML != "<p>legacy</p>" {
+		t.Fatalf("legacy read %+v %v", got, ok)
 	}
 }
 

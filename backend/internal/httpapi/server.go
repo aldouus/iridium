@@ -37,7 +37,7 @@ func New(cfg config.Config, st store.Store, hub *realtime.Hub, authSvc *auth.Ser
 
 func (s *Server) Engine() *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Recovery(), gin.Logger(), s.cors())
+	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{SkipQueryString: true}), s.cors())
 
 	r.GET("/healthz", s.healthz)
 	r.GET("/o/:token", s.trackingPixel)
@@ -163,9 +163,6 @@ func sessionToken(c *gin.Context) string {
 	}
 	if ck, err := c.Cookie("mail_session"); err == nil {
 		return ck
-	}
-	if c.FullPath() == "/v1/ws" {
-		return c.Query("token")
 	}
 	return ""
 }

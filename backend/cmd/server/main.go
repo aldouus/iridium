@@ -32,6 +32,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("data key: %v", err)
 	}
+	st.SetSealer(box)
+	if err := st.SealMail(); err != nil {
+		log.Fatalf("seal mail: %v", err)
+	}
 
 	hub := realtime.NewHub()
 
