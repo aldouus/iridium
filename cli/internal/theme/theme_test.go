@@ -12,7 +12,7 @@ func TestNamedDefaults(t *testing.T) {
 		t.Fatalf("%+v %v", th, err)
 	}
 	light, err := Named("monochrome-light")
-	if err != nil || light.Accent != "#c43b00" || light.Text != "#242424" {
+	if err != nil || light.Accent != "#c43b00" || light.Text != "#242424" || light.SurfaceSelected != "#e9e9e9" {
 		t.Fatalf("%+v %v", light, err)
 	}
 }
@@ -42,5 +42,16 @@ func TestMatchesMiseMonochrome(t *testing.T) {
 	want := Monochrome()
 	if got.Accent != want.Accent || got.Text != want.Text || got.Surface != want.Surface || got.PageBg != want.PageBg {
 		t.Fatalf("mise %+v vs bundled %+v", got, want)
+	}
+}
+
+func TestAccentSelectionIsLighter(t *testing.T) {
+	th, err := Named("monochrome-accent")
+	if err != nil || th.Accent != "#ff4b00" || th.SurfaceSelected != "#f4f4f4" {
+		t.Fatalf("%+v %v", th, err)
+	}
+	base, err := Named("monochrome")
+	if err != nil || th.SurfaceSelected == base.SurfaceSelected {
+		t.Fatalf("selection should be lighter than %s", base.SurfaceSelected)
 	}
 }

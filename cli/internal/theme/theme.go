@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -56,8 +57,28 @@ func MonochromeLight() Theme {
 			BorderMuted:     "#a0a0a0",
 			Surface:         "#f3f3f3",
 			SurfaceRaised:   "#e8e8e8",
-			SurfaceSelected: "#c4c4c4",
+			SurfaceSelected: "#e9e9e9",
 			PageBg:          "#f7f7f7",
+		}
+	}
+	return th
+}
+
+func MonochromeAccent() Theme {
+	th, err := Parse(monochromeAccentJSON)
+	if err != nil {
+		return Theme{
+			Name:            "monochrome-accent",
+			Accent:          "#ff4b00",
+			Text:            "#c7c7c7",
+			Muted:           "#9a9a9a",
+			Dim:             "#707070",
+			Border:          "#858585",
+			BorderMuted:     "#4d4d4d",
+			Surface:         "#202020",
+			SurfaceRaised:   "#2a2a2a",
+			SurfaceSelected: "#f4f4f4",
+			PageBg:          "#181818",
 		}
 	}
 	return th
@@ -67,6 +88,8 @@ func Named(name string) (Theme, error) {
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "", "monochrome", "default", "dark":
 		return Monochrome(), nil
+	case "monochrome-accent", "accent":
+		return MonochromeAccent(), nil
 	case "monochrome-light", "light":
 		return MonochromeLight(), nil
 	default:
@@ -159,14 +182,40 @@ func (t Theme) Styles() Styles {
 		Tab:    lipgloss.NewStyle().Foreground(t.Dim).Padding(0, 2),
 		TabActive: lipgloss.NewStyle().Foreground(t.Accent).Bold(true).Padding(0, 2).
 			BorderBottom(true).BorderForeground(t.Accent),
-		Row:       lipgloss.NewStyle().Foreground(t.Text).Padding(0, 1),
-		RowActive: lipgloss.NewStyle().Foreground(t.Text).Background(t.SurfaceSelected).Padding(0, 1),
+		Row:       lipgloss.NewStyle().Foreground(t.Text),
+		RowActive: lipgloss.NewStyle().Foreground(selectedInk(t)).Background(t.SurfaceSelected),
 		Button:    lipgloss.NewStyle().Foreground(t.PageBg).Background(t.Accent).Bold(true).Padding(0, 2),
 		ButtonIdle: lipgloss.NewStyle().Foreground(t.Accent).Border(lipgloss.NormalBorder()).
 			BorderForeground(t.Accent).Padding(0, 2),
 		Unread: lipgloss.NewStyle().Foreground(t.Accent),
 		Help:   lipgloss.NewStyle().Foreground(t.Dim),
 	}
+}
+
+func selectedInk(t Theme) lipgloss.Color {
+	if lightHex(string(t.SurfaceSelected)) {
+		return "#1a1a1a"
+	}
+	return t.Text
+}
+
+func Light(c lipgloss.Color) bool {
+	return lightHex(string(c))
+}
+
+func lightHex(s string) bool {
+	s = strings.TrimPrefix(strings.TrimSpace(s), "#")
+	if len(s) != 6 {
+		return false
+	}
+	n, err := strconv.ParseUint(s, 16, 32)
+	if err != nil {
+		return false
+	}
+	r := int((n >> 16) & 0xff)
+	g := int((n >> 8) & 0xff)
+	b := int(n & 0xff)
+	return r+g+b >= 520
 }
 
 type Styles struct {

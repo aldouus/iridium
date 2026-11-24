@@ -1,0 +1,7 @@
+.env
+.env.*
+.git
+.agents
+**/*.db
+**/*.db-wal
+**/*.db-shm

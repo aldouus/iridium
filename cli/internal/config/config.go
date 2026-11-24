@@ -27,7 +27,7 @@ func Dir() string {
 }
 
 func Load() Config {
-	cfg := Config{Theme: "monochrome"}
+	cfg := Config{Theme: "monochrome-accent"}
 	raw, err := os.ReadFile(filepath.Join(Dir(), "config.json"))
 	if err == nil {
 		_ = json.Unmarshal(raw, &cfg)
@@ -51,7 +51,7 @@ func Load() Config {
 		cfg.Backend = v
 	}
 	if cfg.Backend == "" {
-		cfg.Backend = "http://127.0.0.1:8081"
+		cfg.Backend = "https://api.iridium.email"
 	}
 	return cfg
 }

@@ -1,0 +1,17 @@
+{
+  "name": "monochrome-accent",
+  "vars": {
+    "accent": "#ff4b00",
+    "text": "#c7c7c7",
+    "muted": "#9a9a9a",
+    "dim": "#707070",
+    "border": "#858585",
+    "borderMuted": "#4d4d4d",
+    "surface": "#202020",
+    "surfaceRaised": "#2a2a2a",
+    "surfaceSelected": "#f4f4f4",
+    "success": "#b8b8b8",
+    "error": "#c2c2c2",
+    "warning": "#adadad"
+  }
+}

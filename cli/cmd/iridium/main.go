@@ -11,7 +11,7 @@ import (
 
 func main() {
 	demo := flag.Bool("demo", false, "use sample mail instead of Gmail")
-	themeName := flag.String("theme", "", "theme name (monochrome, monochrome-light)")
+	themeName := flag.String("theme", "", "theme name (monochrome-accent, monochrome, monochrome-light)")
 	themeFile := flag.String("theme-file", "", "path to a theme JSON file")
 	flag.Parse()
 

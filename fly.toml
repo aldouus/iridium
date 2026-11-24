@@ -1,4 +1,4 @@
-app = "iridium"
+app = "iridium-mail"
 primary_region = "iad"
 
 [build]
@@ -25,3 +25,7 @@ primary_region = "iad"
 [env]
   MAIL_ADDR = ":8080"
   MAIL_DB = "/data/mail.db"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
