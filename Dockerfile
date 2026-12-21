@@ -1,17 +1,20 @@
-FROM golang:1.26-bookworm AS build
+FROM rust:1-bookworm AS build
 WORKDIR /src
-COPY backend/go.mod backend/go.sum ./backend/
-WORKDIR /src/backend
-RUN go mod download
-COPY backend/ ./
-RUN CGO_ENABLED=0 go build -o /out/server ./cmd/server
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install wasm-bindgen-cli --version 0.2.129 --locked
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY src/ src/
+COPY fonts/pp-neue-corp/PPNeueCorp-NormalMedium.woff2 fonts/pp-neue-corp/
+COPY scripts/web scripts/wasm-env scripts/
+COPY web/ web/
+RUN cargo build --locked --release -p iridium-server && scripts/web
 
 FROM debian:bookworm-slim
-RUN apt-get update \
-	&& apt-get install -y --no-install-recommends ca-certificates \
-	&& rm -rf /var/lib/apt/lists/*
-COPY --from=build /out/server /server
-ENV MAIL_ADDR=:8080
-ENV MAIL_DB=/data/mail.db
+WORKDIR /srv
+COPY --from=build /src/target/release/iridium-server /usr/local/bin/iridium-server
+COPY --from=build /src/dist dist
+ENV MAIL_ADDR=0.0.0.0:8080 MAIL_DB=/data/iridium.db
+RUN mkdir -p /data
 EXPOSE 8080
-CMD ["/server"]
+CMD ["iridium-server"]

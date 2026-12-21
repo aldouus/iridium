@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+  <style>
+    body { margin: 0; color: #151818; font-size: 15px; line-height: 21px; }
+    a { color: #006e80; text-decoration: none; }
+    .nav { color: #151818; font-weight: bold; }
+    .heading { font-weight: bold; font-size: 18px; line-height: 24px; }
+    .button { display: inline-block; padding: 7px 18px; font-size: 13px; line-height: 18px;
+              color: #151818; background-color: #ffd814; border-radius: 24px; }
+    .note { background-color: #eef1f1; border-radius: 8px; padding: 12px; }
+    .foot { color: #494e50; font-size: 14px; padding: 16px; }
+    @media (max-width: 480px) { .nav { font-size: 12px; } }
+  </style>
+</head>
+<body bgcolor="#ffffff">
+  <div style="display:none">A preview for the inbox</div>
+  <table role="presentation" align="center" width="100%" style="max-width:600px">
+    <tr><td style="border-top:1px solid #cdd1d1; border-bottom:1px solid #cdd1d1; padding:9px">
+      <table width="100%"><tr>
+        <td align="left" width="48"><a href="https://example.org/store"><img src="cid:mark" width="28" alt="Store"></a></td>
+        <td align="right"><a class="nav" href="https://example.org/r?target=orders">Your Orders</a> &nbsp; <a class="nav" href="https://example.org/r?target=shop">The Holiday Shop</a></td>
+      </tr></table>
+    </td></tr>
+    <tr><td style="padding:8px">
+      <a href="https://example.org/r?target=delivery"><img src="cid:parcel" width="584" alt="A wrapped parcel"></a>
+      <div align="center" class="heading" style="padding:7px 0">Your package has shipped!</div>
+      <table width="100%" cellpadding="0" style="text-align:center;font-size:14px">
+        <tr><td bgcolor="#095449" height="4" width="50%"></td><td bgcolor="#dfdfdf" height="4" width="50%"></td></tr>
+        <tr><td>Ordered</td><td><b>Shipped</b></td><td>Out for delivery</td><td>Delivered</td></tr>
+      </table>
+    </td></tr>
+    <tr><td align="left" style="padding:0 16px">
+      <table width="100%" style="border-top:1px solid #b8bdbc"><tr><td style="padding:12px 0">
+        <div class="heading" style="margin-bottom:12px">Arriving <u>tomorrow</u></div>
+        1 item<br>Studio North<br>Order # 123-456
+        <table role="presentation" width="100%"><tr><td style="padding-top:12px">
+          <table role="presentation"><tr><td><table width="100%"><tr><td>
+            <table><tr><td><table><tr><td><table><tr><td><table><tr><td>
+              <a class="button" href="https://example.org/r?target=track&amp;package=123">Track package</a>
+            </td></tr></table></td></tr></table></td></tr></table></td></tr></table>
+          </td></tr></table></td></tr></table>
+        </td></tr></table>
+      </td></tr></table>
+      <table width="100%" style="border-top:1px solid #b8bdbc;border-bottom:1px solid #b8bdbc">
+        <tr><td style="padding:12px 0">Total</td><td align="right"><b>$24.00</b></td></tr>
+      </table>
+      <div style="height:12px"></div>
+      <div class="note">View related transactions in <a href="https://example.org/billing">Your Transactions</a>.</div>
+      <div style="height:12px"></div>
+      <div class="note">A delivery driver may contact you on the day of delivery. Please keep the path to your door clear.</div>
+    </td></tr>
+    <tr><td height="18"></td></tr>
+    <tr><td bgcolor="#eef1f1" class="foot">
+      <p>© North Street Store. You can access your invoice <a href="https://example.org/invoice">here</a>.</p>
+      <a href="https://example.org/privacy">Privacy Notice</a>
+    </td></tr>
+  </table>
+</body>
+</html>

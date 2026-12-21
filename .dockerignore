@@ -1,7 +1,14 @@
 .env
 .env.*
 .git
+fonts/**
+!fonts/pp-neue-corp/PPNeueCorp-NormalMedium.woff2
 .agents
 **/*.db
 **/*.db-wal
 **/*.db-shm
+**/*.db.key
+**/*.db-journal
+**/target
+dist
+.docs

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Run the app's input tests inside WebAssembly under Node.
+set -eu
+cd "$(dirname "$0")/.."
+. ./scripts/wasm-env
+export CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner
+export WASM_BINDGEN_TEST_ONLY_NODE=1
+cargo clippy --locked --target wasm32-unknown-unknown --lib -- -D warnings
+cargo test --locked --target wasm32-unknown-unknown --lib
+scripts/web
+node --check dist/iridium.js
+node --check dist/sw.js
+node scripts/check-worker.mjs
+gzip -dc dist/iridium_bg.wasm.gz | cmp - dist/iridium_bg.wasm
+gzip -dc dist/iridium.js.gz | cmp - dist/iridium.js
+node --input-type=module -e '
+  import {readFile} from "node:fs/promises"
+  const wasm = await WebAssembly.compile(await readFile("dist/iridium_bg.wasm"))
+  if (!WebAssembly.Module.exports(wasm).some(item => item.name === "__wbindgen_start")) {
+    throw new Error("The app has no WebAssembly entry point.")
+  }
+'

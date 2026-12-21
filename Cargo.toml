@@ -1,0 +1,79 @@
+[package]
+name = "iridium"
+version = "0.1.0"
+edition = "2024"
+default-run = "iridium"
+
+[workspace]
+members = ["crates/server", "crates/types"]
+resolver = "3"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+iridium-types = { path = "crates/types" }
+reader-rune-view = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+base64 = "0.22"
+chrono = "0.4"
+chrono-tz = "0.10"
+iana-time-zone = "0.1"
+mail-builder = { version = "0.4", default-features = false }
+mail-parser = "0.11"
+lru = "0.16"
+psl = "2"
+html5gum = "0.9"
+scraper = { version = "0.24", default-features = false }
+cssparser = "0.35"
+ical = { version = "0.11", default-features = false, features = ["ical"] }
+encoding_rs = "0.8"
+futures = "0.3"
+ewebsock = { version = "0.8", features = ["tls"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "js"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Match Darkline's Rune revision so its viewer uses the same elements and events.
+rune = { git = "https://github.com/anomalyco/rune", rev = "d525746df3cf35fdf6750bd2aba2d673360559ea", features = ["woff2"] }
+reader-rune-view = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35", features = ["threads"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# Use ordinary browser promises. The app does not require JSPI fibers.
+rune = { git = "https://github.com/anomalyco/rune", rev = "d525746df3cf35fdf6750bd2aba2d673360559ea", default-features = false, features = [
+  "web-browser", "cpu-boot", "accessibility", "embedded-fonts", "json", "text-edit",
+  "virtual-list", "text-selection", "woff2",
+  "png", "jpeg", "gif", "webp", "svg", "retained-paint", "partial-damage",
+] }
+wasm-bindgen = "=0.2.129"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "History", "EventTarget"] }
+
+[profile.dev]
+debug = 0
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.79"
+
+[profile.release]
+strip = true
+
+# Cargo only applies root patches. Use the PDF engine and decoder fixes from
+# the same Darkline release as the embedded viewer.
+[patch.crates-io]
+hayro-syntax = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+hayro-interpret = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+hayro-font = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+hayro-cmap = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+hayro-jpeg2000 = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+hayro-jbig2 = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }
+zune-jpeg = { git = "https://github.com/anomalyco/darkline", rev = "b65bf3445481b4b5cd7a226a858c807004043e35" }

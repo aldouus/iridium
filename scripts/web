@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+profile=${1:-release}
+case "$profile" in
+  debug) set -- ;;
+  release) set -- --release ;;
+  *) echo "Use debug or release." >&2; exit 2 ;;
+esac
+. ./scripts/wasm-env
+cargo build --locked --lib --target wasm32-unknown-unknown "$@"
+wasm-bindgen --target web --no-typescript --out-dir dist \
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/iridium.wasm"
+cp web/index.html web/mark.svg web/sw.js dist/
+cp -R web/licenses dist/
+for file in dist/iridium.js dist/iridium_bg.wasm; do
+  gzip -n -6 -c "$file" > "$file.gz"
+done

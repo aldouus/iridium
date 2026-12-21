@@ -1,0 +1,48 @@
+CREATE TABLE IF NOT EXISTS vault (
+  id INTEGER PRIMARY KEY CHECK (id=1), probe BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  digest TEXT PRIMARY KEY, owner TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS challenges (
+  digest TEXT PRIMARY KEY, owner TEXT, destination TEXT NOT NULL,
+  verifier TEXT NOT NULL, proof TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grants (
+  digest TEXT PRIMARY KEY, owner TEXT, proof TEXT NOT NULL, payload BLOB NOT NULL, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY, owner TEXT NOT NULL, email TEXT NOT NULL UNIQUE,
+  google_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, picture TEXT NOT NULL,
+  position INTEGER NOT NULL, access BLOB NOT NULL, refresh BLOB NOT NULL,
+  expires INTEGER NOT NULL, watch_until INTEGER NOT NULL DEFAULT 0,
+  voice TEXT NOT NULL DEFAULT '', facts TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT '', scheduling TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS account_order ON accounts(owner,position);
+CREATE TABLE IF NOT EXISTS snippets (
+  account TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  id TEXT NOT NULL, name TEXT NOT NULL, html TEXT NOT NULL,
+  subject TEXT NOT NULL, shared INTEGER NOT NULL, PRIMARY KEY(account,id)
+);
+CREATE TABLE IF NOT EXISTS jobs (
+  account TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('reminder','send','draft')),
+  thread TEXT NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+  mode TEXT NOT NULL DEFAULT '', cancel_on_reply INTEGER NOT NULL DEFAULT 0,
+  raw BLOB, draft TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+  created INTEGER NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(account,id)
+);
+CREATE INDEX IF NOT EXISTS queue ON jobs(state,due);
+CREATE UNIQUE INDEX IF NOT EXISTS draft_thread ON jobs(account,thread) WHERE kind='draft';
+CREATE TABLE IF NOT EXISTS links (
+  digest TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  message TEXT NOT NULL, thread TEXT NOT NULL, recipient TEXT NOT NULL,
+  target TEXT, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hits (
+  account TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  message TEXT NOT NULL, thread TEXT NOT NULL, recipient TEXT NOT NULL,
+  device TEXT NOT NULL, agent TEXT NOT NULL, clicked INTEGER NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS recent ON hits(account,at);

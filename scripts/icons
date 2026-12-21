@@ -1,0 +1,26 @@
+#!/bin/sh
+# Run this on macOS with librsvg installed after you change the SVG.
+set -eu
+cd "$(dirname "$0")/.."
+svg=web/mark.svg
+iconset="${CARGO_TARGET_DIR:-target}/Iridium.iconset"
+mkdir -p "$iconset"
+
+# macOS uses a transparent margin of 100 pixels at 1024 pixels.
+for size in 16 32 128 256 512; do
+  for scale in 1 2; do
+    suffix=""
+    if [ "$scale" = 2 ]; then suffix=@2x; fi
+    pixels=$((size * scale))
+    inset=$((pixels * 100 / 1024))
+    rsvg-convert --width "$((pixels - 2 * inset))" --left "$inset" --top "$inset" \
+      --page-width "$pixels" --page-height "$pixels" \
+      --output "$iconset/icon_${size}x$size$suffix.png" "$svg"
+  done
+done
+iconutil --convert icns --output app/Iridium.icns "$iconset"
+
+# iOS applies its own mask to an opaque square.
+background=$(xmllint --xpath 'string(//*[local-name()="rect"]/@fill)' "$svg")
+rsvg-convert --width 1024 --background-color "$background" \
+  --output ios/Assets.xcassets/AppIcon.appiconset/Iridium.png "$svg"

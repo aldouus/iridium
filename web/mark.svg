@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Iridium</title>
+  <defs>
+    <linearGradient id="silver" x2="0" y2="1">
+      <stop stop-color="#c8d6e0"/>
+      <stop offset=".58" stop-color="#8092a3"/>
+      <stop offset="1" stop-color="#bbc6d0"/>
+    </linearGradient>
+    <linearGradient id="steel" x2=".3" y2="1">
+      <stop stop-color="#3d4d5c"/>
+      <stop offset=".7" stop-color="#70818f"/>
+      <stop offset="1" stop-color="#374658"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#17191c"/>
+  <path fill="url(#silver)" d="M14 36 34 42 54 68 39 35 48 14 73 30 81 60 83 48 99 32 112 49 104 90 74 112 18 58Z"/>
+  <path fill="url(#steel)" d="M14 36 34 42 54 68 74 112ZM73 30 89 90 74 112 64 43Z"/>
+  <path fill="#e4edf4" d="M14 36 74 112 18 58ZM81 60 83 48 99 32 85 75Z"/>
+  <path fill="#c5d2dd" d="M39 35 64 43 54 68Z"/>
+  <path fill="#fff" d="M48 14 73 30 64 43ZM64 43 74 112 54 68Z"/>
+</svg>

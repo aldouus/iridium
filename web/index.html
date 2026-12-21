@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>Iridium</title>
+<link rel="icon" href="/mark.svg">
+<style>
+html,body{margin:0;height:100%;width:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:#fff;color:#000}
+@media(prefers-color-scheme:dark){html,body{background:#000;color:#fff}}
+#status{display:grid;place-items:center;height:100%;font:14px system-ui}
+:focus-visible{outline:2px solid var(--rune-focus,Highlight);outline-offset:2px}
+@media print {
+  html,body{height:auto;overflow:visible;background:#fff;color:#000}
+  body:has(#print-mail)>:not(#print-mail){display:none!important}
+  #print-mail{display:block!important;white-space:pre-wrap;overflow-wrap:anywhere;font:12pt/1.5 system-ui;color:black;background:white}
+}
+</style>
+</head>
+<body>
+<main id="status" aria-live="polite">Loading Iridium…</main>
+<script type="module">
+const status = document.querySelector("#status");
+window.printConversation = text => {
+  const page = document.createElement("article");
+  page.id = "print-mail";
+  page.hidden = true;
+  page.textContent = text;
+  document.body.append(page);
+  try { window.print(); } finally { page.remove(); }
+};
+try {
+  const {default: init} = await import("/iridium.js");
+  await init();
+  status.remove();
+  if ("serviceWorker" in navigator && !navigator.serviceWorker.controller) {
+    navigator.serviceWorker.register("/sw.js")
+      .then(() => navigator.serviceWorker.ready)
+      .then(({active}) => active.postMessage(performance.getEntriesByType("resource")
+        .map(entry => new URL(entry.name))
+        .filter(url => url.origin === location.origin && url.pathname.startsWith("/snippets/"))
+        .map(url => url.pathname).concat("/iridium.js", "/iridium_bg.wasm")))
+      .catch(error => console.warn("Offline startup is unavailable.", error));
+  }
+} catch (error) {
+  status.textContent = "Iridium could not load. Refresh the page.";
+  console.error(error);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+# Source this file from the workspace root. Keep the CLI aligned with Cargo.lock.
+wasm_version=0.2.129
+if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $wasm_version" ]; then
+  export PATH="$PWD/target/tools/bin:$PATH"
+  if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $wasm_version" ]; then
+    cargo install --root target/tools --version "$wasm_version" --locked wasm-bindgen-cli
+  fi
+fi

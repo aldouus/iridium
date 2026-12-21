@@ -6,3 +6,9 @@
 *.db-shm
 mail.db
 .agents/
+target/
+dist/
+*.app/
+*.db.key
+*.db-journal
+.docs/

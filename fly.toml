@@ -23,8 +23,9 @@ primary_region = "iad"
   destination = "/data"
 
 [env]
-  MAIL_ADDR = ":8080"
-  MAIL_DB = "/data/mail.db"
+  MAIL_ADDR = "0.0.0.0:8080"
+  MAIL_DB = "/data/iridium.db"
+  MAIL_APP_ORIGIN = "https://iridium-mail.fly.dev"
 
 [[vm]]
   size = "shared-cpu-1x"

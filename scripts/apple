@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+target=${CARGO_TARGET_DIR:-target}
+platform=${1:-macos}
+profile=${2:-debug}
+case "$profile" in
+  debug) set -- ;;
+  release) set -- --release ;;
+  *) echo "Use debug or release." >&2; exit 2 ;;
+esac
+case "$platform" in
+  macos) triple="" ;;
+  sim) triple=aarch64-apple-ios-sim; sdk=iphonesimulator ;;
+  ios) triple=aarch64-apple-ios; sdk=iphoneos ;;
+  *) echo "Use macos, sim or ios." >&2; exit 2 ;;
+esac
+if [ -n "$triple" ]; then
+  export IPHONEOS_DEPLOYMENT_TARGET=15.0
+  set -- "$@" --target "$triple"
+  target="$target/$triple"
+fi
+cargo build --locked --bin iridium "$@"
+bundle="$target/$profile/Iridium.app"
+if [ "$platform" = macos ]; then
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  cp app/Info.plist "$bundle/Contents/"
+  cp app/Iridium.icns "$bundle/Contents/Resources/"
+  cp -R web/licenses "$bundle/Contents/Resources/"
+  cp "$target/$profile/iridium" "$bundle/Contents/MacOS/"
+else
+  mkdir -p "$bundle"
+  cp ios/Info.plist "$target/$profile/iridium" "$bundle/"
+  cp -R web/licenses "$bundle/"
+  icons="$target/$profile/icons.plist"
+  xcrun actool --output-format human-readable-text --platform "$sdk" --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \
+    --app-icon AppIcon --target-device iphone --target-device ipad --warnings --notices \
+    --compile "$bundle" --output-partial-info-plist "$icons" ios/Assets.xcassets
+  /usr/libexec/PlistBuddy -c "Merge '$icons'" "$bundle/Info.plist"
+fi
+if [ "$platform" != ios ]; then
+  codesign --force --sign - "$bundle"
+  codesign --verify --strict "$bundle"
+fi
+echo "$bundle"

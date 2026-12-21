@@ -1,0 +1,32 @@
+#!/bin/sh
+# Render the registered Rune scenes without reading a real account or opening a window.
+set -eu
+cd "$(dirname "$0")/.."
+target=${CARGO_TARGET_DIR:-target}
+app="$target/debug/iridium"
+out="$target/previews"
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --workspace
+scenes=$("$app" --list-scenes)
+test -n "$scenes"
+
+for size in 1440x900 390x844; do
+  mkdir -p "$out/$size"
+  for scene in $scenes; do
+    name="$out/$size/$scene"
+    echo "Rendering $scene at $size"
+    "$app" --scene "$scene" --size "$size" --scale 1 --settle \
+      --snap "$name.png" --tree "$name.json" > "$name.log" 2>&1 || {
+        cat "$name.log" >&2
+        exit 1
+      }
+    test -s "$name.png"
+    jq -e --arg size "$size" --arg scene "$scene" -f scripts/scene.jq "$name.json" >/dev/null || {
+      echo "The $scene scene failed at $size. Check $name.json." >&2
+      exit 1
+    }
+  done
+done
+echo "Rune wrote the previews to $out."
