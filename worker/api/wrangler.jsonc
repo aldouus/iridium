@@ -1,0 +1,30 @@
+{
+  "$schema": "../../target/wrangler/node_modules/wrangler/config-schema.json",
+  "name": "iridium-api",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-22",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "api.iridium.email/*", "zone_name": "iridium.email" }],
+  "vars": {
+    "MAIL_APP_ORIGIN": "https://iridium.email",
+    "MAIL_OAUTH_REDIRECT": "https://api.iridium.email/v1/auth/google/callback"
+  },
+  "secrets": { "required": ["MAIL_DATA_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] },
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "iridium-mail",
+    "database_id": "8f6b8d5c-9a8a-468c-b112-b9ba0dd5369e"
+  }],
+  "r2_buckets": [{ "binding": "OUTBOX", "bucket_name": "iridium-outbox" }],
+  "durable_objects": { "bindings": [{ "name": "MAILBOX", "class_name": "Mailbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Mailbox"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Callback URLs, tracking links and query parameters can contain credentials.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0 }
+  }
+}

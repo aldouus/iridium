@@ -31,6 +31,17 @@ if [ "$platform" = macos ]; then
 else
   mkdir -p "$bundle"
   cp ios/Info.plist "$target/$profile/iridium" "$bundle/"
+  info="$bundle/Info.plist"
+  version=$(xcrun --sdk "$sdk" --show-sdk-version)
+  build=$(xcrun --sdk "$sdk" --show-sdk-build-version)
+  plutil -insert DTPlatformName -string "$sdk" "$info"
+  plutil -insert DTPlatformVersion -string "$version" "$info"
+  plutil -insert DTPlatformBuild -string "$build" "$info"
+  plutil -insert DTSDKName -string "$sdk$version" "$info"
+  plutil -insert DTSDKBuild -string "$build" "$info"
+  if [ "$platform" = sim ]; then
+    plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' "$info"
+  fi
   cp -R web/licenses "$bundle/"
   icons="$target/$profile/icons.plist"
   xcrun actool --output-format human-readable-text --platform "$sdk" --minimum-deployment-target "$IPHONEOS_DEPLOYMENT_TARGET" \

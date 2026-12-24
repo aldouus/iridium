@@ -20,6 +20,9 @@ mod reading;
 mod search;
 mod splits;
 
+const DARK: u8 = 0x10;
+const LIGHT: u8 = 0xf5;
+
 #[derive(Clone, Copy)]
 struct Palette {
     dark: bool,
@@ -36,18 +39,26 @@ struct Palette {
 fn gray(n: u8) -> Color {
     Color::srgb_u8(n, n, n)
 }
+
+fn backdrop(l: Layout) -> El {
+    el().key("overlay")
+        .absolute(0., 0.)
+        .size(l.w, l.h)
+        .fill(gray(0).alpha(0.34))
+}
+
 impl Palette {
     fn new(dark: bool) -> Self {
-        let [bg, side, ink, muted, soft, rule, selected, hover] = if dark {
-            [0, 0, 255, 176, 148, 57, 65, 50]
+        let [bg, ink, muted, soft, rule, selected, hover] = if dark {
+            [DARK, LIGHT, 176, 148, 57, 65, 50]
         } else {
-            [255, 255, 0, 104, 130, 230, 242, 246]
+            [LIGHT, DARK, 104, 130, 220, 232, 236]
         }
         .map(gray);
         Self {
             dark,
             bg,
-            side,
+            side: bg,
             ink,
             unread: gray(if dark { 176 } else { 160 }),
             muted,
@@ -148,7 +159,7 @@ fn date(secs: i64) -> String {
         stamp(secs, "%b %-d").to_uppercase()
     }
 }
-fn zone_label(at: DateTime<Local>) -> String {
+pub(crate) fn zone_label(at: DateTime<Local>) -> String {
     iana_time_zone::get_timezone()
         .ok()
         .and_then(|name| name.parse::<chrono_tz::Tz>().ok())
@@ -228,10 +239,13 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .size(w, h)
         .fill(p.bg)
         .child(workspace);
-    if phone {
+    if phone && !cfg!(target_os = "ios") {
         app = app.child(rule(p)).child(mobile(s, l))
     }
     if detached {
+        if s.panel == Panel::None {
+            app = app.child(backdrop(l));
+        }
         let width = (w - 48.).min(760.);
         let height = (h - 48.).min(720.);
         let draft = reading::compose(
@@ -283,12 +297,17 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     s.attachment_images.finish_frame();
     s.pdf.finish_frame();
     if !s.notice.is_empty() {
+        let clearance =
+            if cfg!(target_os = "ios") && s.screen == Screen::Reader && s.panel == Panel::None {
+                reading::controls_inset(l) + 38.
+            } else if phone {
+                116.
+            } else {
+                94.
+            };
         let mut toast = row()
             .key("notice")
-            .absolute(
-                if phone { 12. } else { 28. },
-                (h - if phone { 116. } else { 94. }).max(0.),
-            )
+            .absolute(if phone { 12. } else { 28. }, (h - clearance).max(0.))
             .max_w((w - 24.).min(480.))
             .h(46.)
             .px(14.)

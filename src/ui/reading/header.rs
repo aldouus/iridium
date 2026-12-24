@@ -188,13 +188,25 @@ pub(super) fn render(s: &State, l: Layout, m: &Letter, index: usize) -> El {
     if open && s.detailed_headers.contains(&index) {
         return details(l, m, index);
     }
-    let title = summary(s, m, open && m.invitations.is_empty());
-    let date = label(date(m.date), 12., REGULAR, p.muted);
+    let mobile = native_reader(s);
+    let title = summary(s, m, !mobile && open && m.invitations.is_empty());
+    let date = label(
+        date(m.date),
+        if mobile { 13. } else { 12. },
+        REGULAR,
+        p.muted,
+    );
     let heading = row()
         .w_full()
         .center_y()
-        .gap(12.)
-        .h(if l.touch { 36. } else { 26. });
+        .gap(if mobile { 6. } else { 12. })
+        .h(if mobile {
+            44.
+        } else if l.touch {
+            36.
+        } else {
+            26.
+        });
     if !open {
         let quoted = history::plain_range(&m.body, index > 0 || !m.in_reply_to.is_empty());
         let summary = m
@@ -219,19 +231,39 @@ pub(super) fn render(s: &State, l: Layout, m: &Letter, index: usize) -> El {
             .child(preview(summary, 13., p.muted).w(0.).grow(1.))
             .child(date);
     }
-    let mut heading = heading
-        .hover_group()
-        .group_motion(rune::Spring::NONE, rune::Spring::NONE)
-        .hover_motion(rune::Spring::NONE, rune::Spring::NONE)
-        .child(
-            toggle(index, format!("Show message details, {title}"))
-                .w(0.)
-                .grow(1.)
-                .h_full()
-                .child(line(title, 14., MEDIUM, p.ink))
-                .child(carets(l, index, false)),
+    let sender = toggle(index, format!("Show message details, {title}"))
+        .w(0.)
+        .grow(1.)
+        .h_full()
+        .child(line(title, if mobile { 15. } else { 14. }, MEDIUM, p.ink));
+    let mut heading = if mobile {
+        heading.child(sender)
+    } else {
+        heading
+            .hover_group()
+            .group_motion(rune::Spring::NONE, rune::Spring::NONE)
+            .hover_motion(rune::Spring::NONE, rune::Spring::NONE)
+            .child(sender.child(carets(l, index, false)))
+    };
+    #[cfg(target_os = "ios")]
+    if mobile {
+        let dot = || el().size(3., 3.).radius(1.5).fill(p.ink);
+        heading = heading.child(
+            button(&format!("message-more-{index}"), "Message actions", p)
+                .size(44., 44.)
+                .gap(2.5)
+                .child(dot())
+                .child(dot())
+                .child(dot())
+                .on_press(move |s: &mut State| {
+                    s.ios.message_menu = s
+                        .current()
+                        .and_then(|t| t.messages.get(index))
+                        .map(|m| m.id.clone());
+                }),
         );
-    if !l.phone && s.screen == Screen::Reader {
+    }
+    if !mobile && !l.phone && s.screen == Screen::Reader {
         let mut actions = row().key(format!("header-actions-{index}"));
         for (kind, title, symbol) in [
             ("reply", "Reply", &BACK_UP),

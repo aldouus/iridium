@@ -64,6 +64,16 @@ fn leaving_a_linked_reader_reveals_the_result_in_a_long_list() {
 }
 
 #[test]
+fn hosted_mail_links_open_the_web_app() {
+    let mut s = State::demo();
+    s.device.endpoint = "https://api.iridium.email/".into();
+    assert_eq!(
+        s.private_link("2"),
+        format!("https://iridium.email/{}/thread/2", demo::ME)
+    );
+}
+
+#[test]
 fn committed_search_and_open_threads_get_stable_links() {
     let mut s = State::demo();
     s.device.endpoint = "https://mail.example.org/".into();

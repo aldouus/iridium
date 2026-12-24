@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+# Only publish files from this build. Keep local dev output and credentials out.
+out=target/worker-assets
+if [ -d "$out" ]; then
+  rm -r "$out"
+fi
+scripts/web release "$out"
+gzip -dc "$out/iridium_bg.wasm.gz" | cmp - "$out/iridium_bg.wasm"
+rm "$out/iridium_bg.wasm" "$out/iridium.js.gz"
+cp worker/_headers "$out/"
+
+exec scripts/wrangler deploy --config worker/wrangler.jsonc "$@"

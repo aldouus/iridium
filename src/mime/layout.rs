@@ -6,14 +6,15 @@ use serde::{Deserialize, Serialize};
 mod style;
 use style::{Sheet, Style};
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 pub fn needs_refresh(m: &Letter) -> bool {
-    // Older cached HTML can have an empty layout with only extracted links.
-    // Rebuild it on open without scheduling a full mailbox sync.
+    // Rebuild HTML on open. Only the original cache format lost layouts
+    // while retaining links. Leave plain text in newer caches alone.
     m.incomplete
         || m.layout.as_ref().is_none_or(|blocks| {
-            m.layout_version < VERSION && (!blocks.is_empty() || !m.links.is_empty())
+            (m.layout_version < VERSION && !blocks.is_empty())
+                || (m.layout_version == 0 && !m.links.is_empty())
         })
 }
 
@@ -98,6 +99,17 @@ pub struct Font {
     pub link: Option<String>,
 }
 
+impl Font {
+    pub fn line_height(&self) -> f32 {
+        let size = self.size as f32;
+        if self.line == 0 {
+            size * 1.5
+        } else {
+            (self.line as f32).max(size * 1.16)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Run {
     pub text: String,
@@ -126,6 +138,7 @@ struct Flow {
     blocks: Vec<Block>,
     runs: Vec<Run>,
     space: bool,
+    blank_line: bool,
 }
 
 impl Flow {
@@ -135,9 +148,9 @@ impl Flow {
             text.push_str(raw);
         } else {
             for c in raw.chars() {
-                if c.is_ascii_whitespace()
-                    || (c == '\u{a0}' && self.runs.is_empty() && text.is_empty())
-                {
+                if c == '\u{a0}' && self.runs.is_empty() && text.is_empty() {
+                    self.blank_line = true;
+                } else if c.is_ascii_whitespace() {
                     self.space = !self.runs.is_empty() || !text.is_empty();
                 } else {
                     if self.space {
@@ -163,6 +176,7 @@ impl Flow {
 
     fn flush(&mut self, align: Alignment) {
         self.space = false;
+        self.blank_line = false;
         if !self.runs.is_empty() {
             self.blocks.push(Block {
                 frame: Frame {
@@ -273,8 +287,19 @@ impl Parser<'_> {
         let mut stack = vec![(body, body.children(), root, 0, Boundary::Flat)];
         while let Some((parent, children, current, ordinal, _)) = stack.last_mut() {
             let Some(child) = children.next() else {
-                let (_, _, style, _, boundary) = stack.pop()?;
+                let (el, _, style, _, boundary) = stack.pop()?;
                 if !matches!(boundary, Boundary::Inline) {
+                    // Keep paragraphs containing only &nbsp; as one blank line.
+                    // Do not expand empty table cells or HTML indentation.
+                    if flow.blank_line
+                        && flow.runs.is_empty()
+                        && matches!(el.value().name(), "p" | "div")
+                    {
+                        flow.blocks.push(Block {
+                            frame: Frame::default(),
+                            content: Content::Space(style.font.line_height().round() as u16),
+                        });
+                    }
                     flow.flush(style.frame.align);
                 }
                 if let Boundary::Group { mut outer, cell } = boundary {
@@ -362,7 +387,7 @@ impl Parser<'_> {
                 "br" if !empty => (),
                 "br" => flow.blocks.push(Block {
                     frame: style.frame,
-                    content: Content::Space(style.font.size.max(12)),
+                    content: Content::Space(style.font.line_height().round() as u16),
                 }),
                 "hr" => flow.blocks.push(Block {
                     frame: style.frame,

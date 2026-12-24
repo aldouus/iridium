@@ -12,3 +12,6 @@ fonts/**
 **/target
 dist
 .docs
+**/.wrangler
+**/node_modules
+**/.dev.vars*

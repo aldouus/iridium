@@ -1,6 +1,50 @@
 use super::*;
 use crate::pdf::PdfError;
 use reader_rune_view::{Fit, PdfView, PdfViewEvent, PdfViewTheme, reader_core::LinkTarget};
+use rune::{
+    ArenaDecision, ArenaEvent, ArenaMember, ArenaResolution, ContactTracker, PanRecognizer,
+    PinchRotateRecognizer, RecognizerOutput,
+};
+
+// Let Darkline handle taps, mouse selection and long presses.
+// Claim only a one-finger swipe that moves beyond Rune's touch threshold.
+struct PdfSwipe {
+    pan: PanRecognizer,
+    moving: bool,
+}
+
+impl ArenaMember for PdfSwipe {
+    fn on_event(
+        &mut self,
+        event: &ArenaEvent,
+        contacts: &ContactTracker,
+        out: &mut Vec<RecognizerOutput>,
+    ) -> ArenaDecision {
+        if let ArenaEvent::Pointer(e) = event {
+            let held = !self.moving
+                && contacts
+                    .get(e.contact_id)
+                    .is_some_and(|c| e.time - c.down_time >= rune::DEFAULT_LONG_PRESS_DELAY);
+            if !e.touch || held {
+                // Rejecting would award the gesture to the only remaining
+                // recognizer (pinch) and cancel Darkline's text selection.
+                return ArenaDecision::Pending;
+            }
+        }
+        let decision = self.pan.on_event(event, contacts, out);
+        self.moving |= decision == ArenaDecision::Accept;
+        decision
+    }
+
+    fn on_resolve(&mut self, resolution: ArenaResolution, out: &mut Vec<RecognizerOutput>) {
+        self.pan.on_resolve(resolution, out);
+    }
+
+    fn reset(&mut self) {
+        self.pan.reset();
+        self.moving = false;
+    }
+}
 
 pub(super) fn content(s: &State, p: Palette) -> El {
     if s.pdf.active().is_none() {
@@ -37,6 +81,23 @@ pub(super) fn content(s: &State, p: Palette) -> El {
             }
         })
         .build()
+        .on_touch(|s: &mut State, _, _| {
+            // Stop on contact, then let Rune decide between a tap and a swipe.
+            s.pdf.stop_scroll();
+            false
+        })
+        .on_gesture_arena(
+            |arena| {
+                arena.add(PdfSwipe {
+                    pan: PanRecognizer::new().with_max_contacts(Some(1)),
+                    moving: false,
+                });
+                // Rune also sends wheel events during a pinch. Darkline resets
+                // the pending zoom on each wheel event, so handle them together.
+                arena.add(PinchRotateRecognizer::new().with_rotate(false));
+            },
+            |s: &mut State, event, tx| s.pdf.gesture(event.output, tx),
+        )
 }
 
 fn password_prompt(s: &State, p: Palette, error: PdfError) -> El {
@@ -105,7 +166,10 @@ pub(super) fn controls(pdf: &PdfView, l: Layout, p: Palette) -> El {
                 .size(size, size)
                 .preserve_focus_on_press(true)
                 .child(icon(glyph, 17.).color(p.ink))
-                .on_press(move |s: &mut State| run(s.pdf.viewer_mut()))
+                .on_press(move |s: &mut State| {
+                    s.pdf.stop_scroll();
+                    run(s.pdf.viewer_mut());
+                })
         };
     let page = pdf.current_page() + 1;
     let count = pdf.page_count();

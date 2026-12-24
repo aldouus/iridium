@@ -47,9 +47,7 @@ impl Drop for MessageImages {
 }
 
 async fn fetch(request: reqwest::RequestBuilder) -> Option<File> {
-    let response = request
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
+    let response = crate::network::send(request.timeout(std::time::Duration::from_secs(15)))
         .await
         .ok()?;
     let (mime, data) = raster(response, 8 * 1024 * 1024).await?;

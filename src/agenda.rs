@@ -22,7 +22,8 @@ pub struct Day<'a> {
     pub origin: NaiveDate,
     pub start: i64,
     pub end: i64,
-    pub focus: i64,
+    /// The invitation or selected time. Incomplete input has no marker.
+    pub focus: Option<i64>,
     pub invite: Option<&'a Invitation>,
 }
 
@@ -61,22 +62,17 @@ impl State {
 
     pub fn agenda_day(&self) -> Option<Day<'_>> {
         let (focus, invite) = match self.panel {
-            Panel::Schedule | Panel::Remind => {
-                let value = if self.input.text.trim().is_empty() {
-                    self.choices().get(self.menu)?.0.clone()
-                } else {
-                    self.input.text.trim().to_owned()
-                };
-                let due = self.schedule_time(&value).unwrap_or_else(now);
-                (due, None)
-            }
-            Panel::Scheduled => (self.scheduled.as_ref()?.0.due, None),
+            Panel::Schedule | Panel::Remind => (self.selected_time(), None),
+            Panel::Scheduled => (Some(self.scheduled.as_ref()?.0.due), None),
             _ => {
                 let invite = self.reading_invite()?;
-                (invite.event.start, Some(invite))
+                (Some(invite.event.start), Some(invite))
             }
         };
-        let origin = Local.timestamp_opt(focus, 0).single()?.date_naive();
+        let origin = Local
+            .timestamp_opt(focus.unwrap_or_else(now), 0)
+            .single()?
+            .date_naive();
         let date = self
             .agenda
             .browse

@@ -29,10 +29,11 @@ def monochrome:
   "attachment-preview": "preview-full",
   "pdf-preview": "preview-pdf-viewport",
   "pdf-tile": "pdf-thumbnail-file-message-0-0",
-  splits: (if $phone then "tab-Other" else "split-0" end),
+  splits: (if $phone then "calendar-tab" else "split-0" end), "split-settings": "dialog-SplitSettings",
   command: "dialog-Commands", folders: "mailbox-drawer", preferences: "dialog-Preferences",
   shortcuts: "dialog-Shortcuts", snippets: "dialog-Snippets", schedule: "dialog-Schedule",
-  remind: "dialog-Remind", search: "search-surface", "search-dark": "search-surface",
+  remind: "dialog-Remind", "remind-time": "dialog-Remind",
+  search: "search-surface", "search-dark": "search-surface",
   accounts: "dialog-Accounts", settings: "settings-sidebar"
 } as $primary |
 .viewport == ($size | split("x") | map(tonumber)) and
@@ -40,7 +41,7 @@ def monochrome:
 .settle.timedOut == false and
 .elements[0].path == "iridium" and
 any(.elements[]; .path == "iridium/workspace") and
-((["calendar","event","shipping","invitation","cancellation","remind","schedule","scheduled"] | index($scene)) != null or monochrome) and
+((["calendar","event","shipping","invitation","cancellation","remind","remind-time","schedule","scheduled"] | index($scene)) != null or monochrome) and
 ($primary[$scene] != null and visible($primary[$scene])) and
 (if $scene == "inbox" then visible(if $phone then "bottom-Compose" else "context" end)
     and visible("favicon-placeholder-0") and visible("favicon-2")
@@ -52,8 +53,17 @@ any(.elements[]; .path == "iridium/workspace") and
     visible("inline-0-0") and
     any(.elements[]; .text == "Track package") and
     all(.elements[] | select(.path | contains("/letter-0/")); ((.text // "") | contains("https://") | not))
+ elif $scene == "remind-time" then
+    visible("choice-0") and
+    any(.elements[]; (.path | contains("/choice-0/")) and ((.text // "") | startswith("3:00 PM")))
  elif $scene == "settings" then
     any(.elements[]; .label == "Auto-load external images, On" and .role == "button")
+ elif $scene == "splits" then
+    [.elements[] | select(.path | contains("/inbox-tabs/")) | select(.role == "button") | .key] ==
+    ["tab-Important", "calendar-tab", "split-0", "split-1", "tab-Other"]
+ elif $scene == "split-settings" then
+    visible("split-open-Important") and visible("split-calendar") and
+    visible("split-edit-0") and visible("split-open-Other")
  elif $scene == "invitation" or $scene == "cancellation" then
     visible("invite-subject") and
     (if $phone then true else visible("agenda-date") and visible("agenda-invite") and visible("agenda-zone") end)

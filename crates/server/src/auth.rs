@@ -98,24 +98,27 @@ pub async fn start(
     } else {
         None
     };
-    let destination = if let Some(raw) = begin.redirect {
-        let url = Url::parse(&raw).map_err(|_| Error::Bad("Invalid callback."))?;
-        if url.scheme() != "http"
-            || !matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
-            || url.port().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-            || url.query().is_some()
-        {
-            return Err(Error::Bad("Use a loopback callback."));
-        }
-        url.to_string()
-    } else if begin.native {
-        String::new()
-    } else {
-        c.origin.clone()
-    };
+    let destination =
+        if begin.native && begin.redirect.as_deref() == Some(iridium_types::APPLE_CALLBACK) {
+            iridium_types::APPLE_CALLBACK.to_owned()
+        } else if let Some(raw) = begin.redirect {
+            let url = Url::parse(&raw).map_err(|_| Error::Bad("Invalid callback."))?;
+            if url.scheme() != "http"
+                || !matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
+                || url.port().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.fragment().is_some()
+                || url.query().is_some()
+            {
+                return Err(Error::Bad("Use a loopback callback."));
+            }
+            url.to_string()
+        } else if begin.native {
+            String::new()
+        } else {
+            c.origin.clone()
+        };
     let state = random();
     let proof = random();
     let verifier = random();

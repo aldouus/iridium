@@ -75,6 +75,28 @@ pub struct Device {
     pub endpoint: String,
 }
 
+// The hosted app serves static files separately. Local and self-hosted installs
+// continue to use the same origin for the web app and API.
+const WEB_ORIGIN: &str = "https://iridium.email";
+const API_ORIGIN: &str = "https://api.iridium.email";
+
+// Keep the canonical endpoint as the cache key and tracking URL. The hosted
+// browser uses its existing Cloudflare Access session for API calls and events.
+pub fn transport_origin(endpoint: &str) -> &str {
+    #[cfg(target_arch = "wasm32")]
+    if endpoint == API_ORIGIN {
+        return "https://iridium.email/api";
+    }
+    endpoint
+}
+
+pub fn web_origin(endpoint: &str) -> &str {
+    match endpoint.trim_end_matches('/') {
+        API_ORIGIN => WEB_ORIGIN,
+        other => other,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub fn origin() -> String {
     std::env::var("IRIDIUM_BACKEND")
@@ -88,9 +110,14 @@ pub fn origin() -> String {
 }
 #[cfg(target_arch = "wasm32")]
 pub fn origin() -> String {
-    web_sys::window()
+    let origin = web_sys::window()
         .and_then(|window| window.location().origin().ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if origin == WEB_ORIGIN {
+        API_ORIGIN.into()
+    } else {
+        origin
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

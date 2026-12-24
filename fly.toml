@@ -25,7 +25,8 @@ primary_region = "iad"
 [env]
   MAIL_ADDR = "0.0.0.0:8080"
   MAIL_DB = "/data/iridium.db"
-  MAIL_APP_ORIGIN = "https://iridium-mail.fly.dev"
+  MAIL_APP_ORIGIN = "https://iridium.email"
+  MAIL_OAUTH_REDIRECT = "https://api.iridium.email/v1/auth/google/callback"
 
 [[vm]]
   size = "shared-cpu-1x"

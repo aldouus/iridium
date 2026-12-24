@@ -7,7 +7,8 @@
   <key>CFBundleExecutable</key><string>iridium</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>10</string>
+  <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>15.0</string>
   <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
@@ -22,7 +23,7 @@
       <key>UIWindowSceneSessionRoleApplication</key>
       <array><dict>
         <key>UISceneConfigurationName</key><string>Default Configuration</string>
-        <key>UISceneDelegateClassName</key><string>RuneIosSceneDelegate</string>
+        <key>UISceneDelegateClassName</key><string>IridiumSceneDelegate</string>
       </dict></array>
     </dict>
   </dict>

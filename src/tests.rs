@@ -1,6 +1,8 @@
 use super::*;
+mod inbox;
 mod pdf;
 mod reading;
+mod split_inbox;
 use crate::{
     mail::*,
     state::{Action, Screen},
@@ -117,7 +119,8 @@ fn shortcut_contexts() {
     assert_eq!(rt.state.selected.len(), n);
     press(&mut rt, Key::Escape);
     press(&mut rt, Key::Tab);
-    assert_eq!(rt.state.folder, Folder::Other);
+    assert_eq!(rt.state.folder, Folder::Search);
+    assert_eq!(rt.state.query, crate::splits::CALENDAR_QUERY);
     chord(&mut rt, Key::Tab, false, true);
     assert_eq!(rt.state.folder, Folder::Important);
     type_text(&mut rt, "gl");
@@ -403,6 +406,7 @@ fn assert_immediate(rt: &Runtime<State>, key: &str) {
                         && (e.path.contains("/download-file-")
                             || e.path.contains("/preview-pdf/bars/bar-")
                             || e.path.contains("/split-settings")
+                            || e.path.contains("/split-tools")
                             || e.path.contains("/header-actions-")
                             || e.path.contains("/header-carets-"))))
                 && e.scale == 1.
@@ -555,18 +559,23 @@ async fn drawer_shows_the_current_google_photo_or_the_account_initial() {
     }
 }
 
+fn backdrop(rt: &Runtime<State>) -> ([f32; 4], rune::Color) {
+    let mut overlays = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some("overlay"));
+    let layer = overlays.next().unwrap();
+    assert!(
+        overlays.next().is_none(),
+        "The dialog should dim the app once."
+    );
+    (layer.rect, layer.fill)
+}
+
 #[test]
 fn hamburger_opens_the_drawer_at_the_left_edge() {
     for w in [390., 1440.] {
         let mut rt = runtime((w, 844.));
-        let backdrop = |rt: &Runtime<State>| {
-            let layer = rt
-                .elements()
-                .into_iter()
-                .find(|e| e.key.as_deref() == Some("overlay"))
-                .unwrap();
-            (layer.rect, layer.fill)
-        };
         chord(&mut rt, Key::Text("k".into()), true, false);
         let command_backdrop = backdrop(&rt);
         assert!(command_backdrop.1.a > 0.);
@@ -794,11 +803,29 @@ fn cancelled_google_consent_clears_the_pending_code() {
     assert!(rt.state.device.proof.is_empty());
     assert!(rt.state.sample());
     rt.state.device.proof = "another-test".into();
-    rt.state.show(state::Panel::Code);
-    rt.frame(0.);
-    press(&mut rt, Key::Escape);
+    rt.state.resume_sign_in(None);
     assert!(rt.state.device.proof.is_empty());
     assert!(rt.state.panel == state::Panel::None);
+}
+
+#[cfg(target_arch = "wasm32")]
+#[test]
+fn google_sign_in_redirects_without_a_code_prompt() {
+    let mut s = State::demo();
+    s.show(Panel::Accounts);
+    let mut navigated = false;
+    s.redirect_to_google("proof".into(), || {
+        navigated = true;
+        true
+    });
+    assert!(navigated);
+    assert!(s.panel == Panel::Accounts);
+    assert_eq!(s.device.proof, "proof");
+    s.resume_sign_in(None);
+    assert!(s.device.proof.is_empty());
+    s.redirect_to_google("other".into(), || false);
+    assert!(s.panel == Panel::Accounts);
+    assert!(s.device.proof.is_empty());
 }
 
 #[test]
@@ -1055,19 +1082,34 @@ fn keyboard_triage_and_reply() {
 fn system_theme_tracks_live_changes_and_respects_overrides() {
     use rune::ColorScheme::{Dark, Light, System};
     let mut rt = runtime((1280., 760.));
-    let background = |rt: &Runtime<State>| {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some("workspace"))
+    let colors = |rt: &Runtime<State>| {
+        let elements = rt.elements();
+        let fill = |key| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .fill
+        };
+        let ink = elements
+            .iter()
+            .find(|e| e.text.as_deref() == Some("Important"))
             .unwrap()
-            .fill
+            .text_color
+            .unwrap();
+        assert_eq!(fill("workspace"), fill("context"));
+        assert_ne!(fill("workspace"), fill("row-0"));
+        (fill("workspace"), ink)
     };
+    let paper = rune::Color::srgb(0xf5f5f5);
+    let ink = rune::Color::srgb(0x101010);
+    let light = (paper, ink);
+    let dark = (ink, paper);
     assert_eq!(rt.state.device.theme, System);
-    let light = background(&rt);
+    assert_eq!(colors(&rt), light);
     rt.set_system_dark(true);
     rt.frame(0.);
-    let dark = background(&rt);
-    assert_ne!(light, dark);
+    assert_eq!(colors(&rt), dark);
     for (theme, expected) in [(Light, light), (Dark, dark), (System, light)] {
         chord(&mut rt, Key::Command('l'), true, true);
         assert_eq!(rt.state.device.theme, theme);
@@ -1075,7 +1117,7 @@ fn system_theme_tracks_live_changes_and_respects_overrides() {
             rt.set_system_dark(false);
             rt.frame(0.);
         }
-        assert_eq!(background(&rt), expected);
+        assert_eq!(colors(&rt), expected);
         let saved = serde_json::to_string(&rt.state.device).unwrap();
         assert_eq!(
             serde_json::from_str::<cache::Device>(&saved).unwrap().theme,
@@ -1652,6 +1694,10 @@ fn shift_click_selects_an_inclusive_range_from_either_direction() {
     };
     assert_eq!(star_opacity(&rt), 1.);
     let (x, y) = rt.find("row-2").unwrap();
+    rt.pointer_move(x, y);
+    rt.frame(1. / 60.);
+    assert_eq!(star_opacity(&rt), 1.);
+    let (x, y) = rt.find("select-2").unwrap();
     rt.pointer_move(x, y);
     rt.frame(1. / 60.);
     assert_eq!(star_opacity(&rt), 0.);

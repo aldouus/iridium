@@ -102,16 +102,11 @@ fn rich(runs: &[Run], align: Alignment, dark: bool, button: bool) -> El {
                 );
             }
         }
-        let line = if f.line == 0 {
-            f.size as f32 * 1.5
-        } else {
-            f.line as f32
-        };
-        height = f32::max(height, line);
+        height = f32::max(height, f.line_height());
         size = f32::max(size, f.size as f32);
     }
     let mut item = text(string)
-        .font(TextStyle::new(size, REGULAR).lh(height.max(size * 1.16)))
+        .font(TextStyle::new(size, REGULAR).lh(height))
         .spans(spans)
         .wrap_anywhere()
         .align(match align {

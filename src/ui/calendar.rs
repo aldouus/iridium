@@ -9,7 +9,10 @@ fn paint(e: &Event) -> (Color, Color) {
     let rgb = u32::from_str_radix(e.color.trim_start_matches('#'), 16).unwrap_or(0x4285f4);
     let [_, r, g, b] = rgb.to_be_bytes();
     let light = 299 * r as u32 + 587 * g as u32 + 114 * b as u32 > 151000;
-    (Color::srgb_u8(r, g, b), gray(if light { 22 } else { 255 }))
+    (
+        Color::srgb_u8(r, g, b),
+        gray(if light { 22 } else { LIGHT }),
+    )
 }
 fn event_button(s: &State, i: usize, key: String, p: Palette) -> El {
     let e = &s.mail.events[i];

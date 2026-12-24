@@ -46,7 +46,6 @@ pub enum Panel {
     SaveSnippet,
     LocalDrafts,
     Accounts,
-    Code,
     Disconnect,
     Split,
     Preferences,
@@ -133,6 +132,8 @@ pub struct SelectionRange {
 
 #[derive(Default)]
 pub struct State {
+    #[cfg(any(target_os = "ios", all(test, not(target_arch = "wasm32"))))]
+    pub(crate) ios: crate::ios::Navigation,
     pub scheduled: Option<(Job, Draft)>,
     pub schedule_busy: bool,
     pub smart_times: Vec<(String, i64)>,
@@ -179,6 +180,7 @@ pub struct State {
     pub settings_cursor: Option<usize>,
     pub folders: Vec<crate::folders::Entry>,
     pub split_inactive: bool,
+    pub split_drop: Option<(crate::splits::InboxTab, bool)>,
     pub split_category: usize,
     pub split_search: bool,
     pub split_form: crate::splits::Form,
@@ -232,38 +234,39 @@ impl State {
         self.until = now() + 5
     }
     pub fn rows(&self) -> Vec<usize> {
+        self.rows_in(0..self.mail.threads.len()).collect()
+    }
+    pub(crate) fn rows_in(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl DoubleEndedIterator<Item = usize> + '_ {
         let query = self.query.to_lowercase();
-        self.mail
-            .threads
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| {
-                if self.folder == Folder::Search {
-                    if !self.results.contains(&t.id) && !t.matches_search(&query) {
-                        return false;
-                    }
-                } else if !self.mail.belongs(t, self.folder) {
+        range.filter(move |&index| {
+            let t = &self.mail.threads[index];
+            if self.folder == Folder::Search {
+                if !self.results.contains(&t.id) && !t.matches_search(&query) {
                     return false;
                 }
-                match self.filter {
-                    Filter::All => true,
-                    Filter::Unread => t.has("UNREAD"),
-                    Filter::Starred => t.has("STARRED"),
-                    Filter::Important => t.important(),
-                    Filter::Awaiting => {
-                        !t.has("DRAFT")
-                            && (t.last().sent
-                                || mime::addresses(&t.last().from).iter().any(|a| {
-                                    self.mail
-                                        .aliases
-                                        .iter()
-                                        .any(|alias| alias.eq_ignore_ascii_case(a))
-                                }))
-                    }
+            } else if !self.mail.belongs(t, self.folder) {
+                return false;
+            }
+            match self.filter {
+                Filter::All => true,
+                Filter::Unread => t.has("UNREAD"),
+                Filter::Starred => t.has("STARRED"),
+                Filter::Important => t.important(),
+                Filter::Awaiting => {
+                    !t.has("DRAFT")
+                        && (t.last().sent
+                            || mime::addresses(&t.last().from).iter().any(|a| {
+                                self.mail
+                                    .aliases
+                                    .iter()
+                                    .any(|alias| alias.eq_ignore_ascii_case(a))
+                            }))
                 }
-            })
-            .map(|(i, _)| i)
-            .collect()
+            }
+        })
     }
     pub fn current(&self) -> Option<&Thread> {
         if self.screen != Screen::List {
@@ -505,6 +508,16 @@ impl State {
             self.detailed_headers.insert(index);
         }
     }
+    // A different mailbox, search or filter starts a fresh scroll and animation context.
+    pub(crate) fn mail_list_key(&self) -> String {
+        let key = rune::memo::digest(&(
+            &self.device.account,
+            self.folder.name(),
+            self.filter.name(),
+            &self.query,
+        ));
+        format!("mail-list-{:x}", key.0)
+    }
     pub fn step(&mut self, amount: isize, extend: bool, tx: &mut Tx) {
         let rows = self.rows();
         if rows.is_empty() {
@@ -525,7 +538,7 @@ impl State {
             self.open(self.cursor)
         } else {
             tx.scroll_center_unless_visible_in_instant(
-                format!("mail-list-{}", self.folder.name()),
+                self.mail_list_key(),
                 format!("conversation-{}", self.mail.threads[rows[self.cursor]].id),
             )
         }
@@ -612,11 +625,6 @@ impl State {
         }
         if self.panel != Panel::None {
             self.close_preview();
-            if self.panel == Panel::Code {
-                self.device.proof.clear();
-                self.input = TextEdit::new("");
-                self.save_device();
-            }
             self.panel = Panel::None;
             return;
         }
@@ -1099,7 +1107,11 @@ impl State {
                 archive,
             });
             if hold {
-                self.toast("Queued · Z to undo");
+                self.toast(if cfg!(target_os = "ios") {
+                    "Message queued"
+                } else {
+                    "Queued · Z to undo"
+                });
                 self.until = now() + delay;
             } else {
                 self.toast("Queued");

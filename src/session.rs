@@ -4,7 +4,11 @@ use crate::{
     network::{Api, Failure},
     state::{Panel, Screen, State},
 };
-use ewebsock::{WsEvent, WsMessage, WsReceiver, WsSender};
+#[cfg(not(target_vendor = "apple"))]
+use ewebsock::WsSender;
+use ewebsock::{WsEvent, WsMessage, WsReceiver};
+#[cfg(target_vendor = "apple")]
+type WsSender = futures::channel::oneshot::Sender<()>;
 use iridium_types::{Identity, Signal};
 use rune::{Tx, Waker};
 use std::{sync::mpsc, time::Duration};
@@ -35,6 +39,7 @@ pub struct Connection {
     reconnect: i64,
     pub busy: bool,
     pub loading: bool,
+    pub authenticating: bool,
     pub error: String,
     sync_at: i64,
     retry: i64,
@@ -44,7 +49,7 @@ pub struct Connection {
     storage_retry: i64,
     pending: Option<Transition>,
     login_issue: Option<LoginIssue>,
-    ending: bool,
+    pub(crate) ending: bool,
     dirty: bool,
     flush: bool,
     revision: u64,
@@ -61,6 +66,7 @@ impl Default for Connection {
             reconnect: 0,
             busy: false,
             loading: false,
+            authenticating: false,
             error: String::new(),
             sync_at: 0,
             retry: 0,
@@ -79,7 +85,7 @@ impl Default for Connection {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn(task: impl Future<Output = ()> + Send + 'static) {
+pub(crate) fn spawn(task: impl Future<Output = ()> + Send + 'static) {
     static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -203,8 +209,9 @@ impl State {
         }
     }
     pub(crate) fn resume_sign_in(&mut self, code: Option<String>) {
-        let cancelled = code.as_deref() == Some("")
-            || (cfg!(target_arch = "wasm32") && code.is_none() && !self.device.proof.is_empty());
+        // Older native clients persisted a proof for manual sign-in. Discard it on upgrade.
+        let cancelled =
+            code.as_deref() == Some("") || (code.is_none() && !self.device.proof.is_empty());
         let code = code.filter(|value| !value.is_empty());
         if !self.sample() {
             let id = self.device.account.clone();
@@ -219,8 +226,6 @@ impl State {
             self.toast("Google sign-in did not complete.");
         } else if let Some(code) = code {
             self.exchange(code)
-        } else if !self.device.proof.is_empty() {
-            self.show(Panel::Code)
         }
     }
     // A mailbox change must not orphan an in-flight write or resend an accepted message.
@@ -233,7 +238,11 @@ impl State {
         false
     }
     pub fn sign_in(&mut self) {
-        if self.net.ending || self.wait_for_files() || self.defer(Transition::SignIn) {
+        if self.net.authenticating
+            || self.net.ending
+            || self.wait_for_files()
+            || self.defer(Transition::SignIn)
+        {
             return;
         }
         let mut api = self.api();
@@ -241,38 +250,50 @@ impl State {
             api.session.clear()
         }
         self.toast("Connecting to Google…");
-        self.background(
-            async move { api.begin().await },
-            |s, result, tx| match result {
-                Ok((url, proof)) => {
-                    s.device.proof = proof;
-                    s.save_device();
-                    s.show(Panel::Code);
-                    #[cfg(target_arch = "wasm32")]
-                    {
-                        let _ = tx;
-                        s.remember_link_for_login();
-                        if web_sys::window()
-                            .unwrap()
-                            .location()
-                            .set_href(&url)
-                            .is_err()
-                        {
-                            s.back();
-                            s.toast("The browser could not open the sign-in page.");
-                        }
-                    }
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if tx.open_url(&url).is_err() {
-                        s.back();
-                        s.toast("The browser could not open the sign-in page.")
-                    }
-                }
+        self.net.authenticating = true;
+        #[cfg(target_arch = "wasm32")]
+        self.background(async move { api.begin(None).await }, |s, result, _| {
+            s.net.authenticating = false;
+            match result {
+                Ok((url, proof)) => s.redirect_to_google(proof, || {
+                    web_sys::window().is_some_and(|w| w.location().set_href(&url).is_ok())
+                }),
                 Err(e) => s.error(e),
+            }
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.background(
+            crate::oauth::Login::begin(api),
+            |s, result, tx| match result {
+                Ok(login) => s.background(login.open(tx), Self::finish_sign_in),
+                Err(error) => {
+                    s.net.authenticating = false;
+                    s.error(error);
+                }
             },
-        )
+        );
     }
-    pub fn exchange(&mut self, code: String) {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn redirect_to_google(&mut self, proof: String, navigate: impl FnOnce() -> bool) {
+        // The browser returns the grant to this tab. Never ask the user to paste it.
+        self.device.proof = proof;
+        if self.device.save().is_err() {
+            self.device.proof.clear();
+            self.toast("Allow site storage to sign in with Google.");
+            return;
+        }
+        self.remember_link_for_login();
+        if !navigate() {
+            self.device.proof.clear();
+            self.save_device();
+            self.show(Panel::Accounts);
+            self.toast("The browser could not open the sign-in page.");
+        }
+    }
+    fn exchange(&mut self, code: String) {
+        if self.net.authenticating || self.net.ending {
+            return;
+        }
         if code.trim().is_empty() || self.device.proof.is_empty() {
             self.show(Panel::Accounts);
             self.toast("Start a new Google sign-in.");
@@ -280,28 +301,30 @@ impl State {
         }
         let api = self.api();
         let proof = self.device.proof.clone();
+        self.net.authenticating = true;
         self.background(
             async move { api.exchange(proof, code).await },
-            |s, result, _| match result {
-                Ok((session, id)) => {
-                    s.device.proof.clear();
-                    s.device.session = session;
-                    s.switch(id);
-                    s.identify();
-                }
-                Err(e) if e.code == 401 => {
-                    if cfg!(target_arch = "wasm32") {
-                        s.device.proof.clear();
-                        s.save_device();
-                        s.show(Panel::Accounts);
-                    } else {
-                        s.show(Panel::Code);
-                    }
-                    s.toast("The code is invalid or expired.");
-                }
-                Err(e) => s.error(e),
-            },
+            Self::finish_sign_in,
         )
+    }
+    fn finish_sign_in(&mut self, result: crate::network::Result<(String, String)>, _: &mut Tx) {
+        self.net.authenticating = false;
+        if !self.device.proof.is_empty() {
+            self.device.proof.clear();
+            self.save_device();
+        }
+        match result {
+            Ok((session, id)) => {
+                self.device.session = session;
+                self.switch(id);
+                self.identify();
+            }
+            Err(e) if e.code == 401 => {
+                self.show(Panel::Accounts);
+                self.toast("Google sign-in expired. Sign in again.");
+            }
+            Err(e) => self.toast(e.message),
+        }
     }
     fn identify(&mut self) {
         let api = self.api();
@@ -394,6 +417,7 @@ impl State {
         self.net.epoch += 1;
         self.net.socket = None;
         self.net.ending = true;
+        self.net.authenticating = false;
         self.net.busy = false;
         self.background(
             async move {
@@ -714,18 +738,22 @@ impl State {
         if self.net.socket.is_none() && now() >= self.net.reconnect {
             let url = format!(
                 "{}/events?account={}",
-                self.device.endpoint.replacen("http", "ws", 1),
+                crate::cache::transport_origin(&self.device.endpoint).replacen("http", "ws", 1),
                 self.device.account
             );
             let wake = self.net.wake.clone();
-            self.net.socket =
-                ewebsock::connect_with_wakeup(url, Default::default(), move || wake()).ok();
+            #[cfg(not(target_vendor = "apple"))]
+            let pair = ewebsock::connect_with_wakeup(url, Default::default(), move || wake()).ok();
+            #[cfg(target_vendor = "apple")]
+            let pair = crate::access::connect(url, self.device.session.clone(), wake);
+            self.net.socket = pair;
             self.net.reconnect = now() + 20;
         }
-        if let Some((sender, recv)) = &mut self.net.socket {
+        if let Some((_sender, recv)) = &mut self.net.socket {
             while let Some(msg) = recv.try_recv() {
                 match msg {
-                    WsEvent::Opened => sender.send(WsMessage::Text(self.device.session.clone())),
+                    #[cfg(not(target_vendor = "apple"))]
+                    WsEvent::Opened => _sender.send(WsMessage::Text(self.device.session.clone())),
                     WsEvent::Message(WsMessage::Text(raw)) => {
                         if let Ok(v) = serde_json::from_str::<Signal>(&raw)
                             && v.account == self.device.account

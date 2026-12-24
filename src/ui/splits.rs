@@ -1,6 +1,83 @@
 use super::*;
-use crate::splits::{CALENDAR_QUERY, CATEGORIES, Preset};
+use crate::splits::{CALENDAR_QUERY, CATEGORIES, InboxTab, Preset};
 mod editor;
+
+pub(super) fn tab_button(key: &str, title: &str) -> El {
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .focusable(true)
+        .center()
+        .hover_group()
+        .group_motion(rune::Spring::NONE, rune::Spring::NONE)
+        .hover_motion(rune::Spring::NONE, rune::Spring::NONE)
+}
+
+struct SplitDrag {
+    tab: InboxTab,
+    index: usize,
+}
+
+impl SplitDrag {
+    fn after(&self, index: usize, vertical: bool, point: rune::PointerEvent) -> bool {
+        let (pos, size) = if vertical {
+            (point.y, point.h)
+        } else {
+            (point.x, point.w)
+        };
+        // Dropping on the center of a neighbor should swap the two in either direction.
+        pos > size * 0.65 || (pos >= size * 0.35 && self.index < index)
+    }
+}
+
+pub(super) fn reorderable(
+    mut item: El,
+    s: &State,
+    l: Layout,
+    tab: InboxTab,
+    index: usize,
+    vertical: bool,
+) -> El {
+    if let Some((target, after)) = &s.split_drop
+        && *target == tab
+        && vertical == (s.panel == Panel::SplitSettings)
+    {
+        let mut marker = if vertical { col() } else { row().center_y() }
+            .key("split-insertion")
+            .absolute(0., 0.)
+            .w_full()
+            .h_full();
+        if *after {
+            marker = marker.child(spacer());
+        }
+        let rule = if vertical {
+            el().w_full().h(2.)
+        } else {
+            el().size(2., 20.)
+        };
+        item = item.child(marker.child(rule.fill(l.p.ink)));
+    }
+    let target = tab.clone();
+    item.cursor(rune::Cursor::Grab)
+        .drag_preview_label(tab.name(s))
+        .drag_payload(SplitDrag {
+            tab: tab.clone(),
+            index,
+        })
+        .on_payload_hover(move |s: &mut State, hover, _| {
+            s.split_drop = match (hover.payload().downcast_ref::<SplitDrag>(), hover.point()) {
+                (Some(drag), Some(point)) if drag.tab != target => {
+                    Some((target.clone(), drag.after(index, vertical, point)))
+                }
+                _ => None,
+            };
+        })
+        .on_payload_drop_as(move |s: &mut State, drag: &SplitDrag, point, _| {
+            s.move_split(&drag.tab, &tab, drag.after(index, vertical, point));
+        })
+        .on_payload_drag_end(|s: &mut State, _, _| s.split_drop = None)
+}
 
 pub fn overlay(s: &State, l: Layout) -> El {
     let gallery = s.panel == Panel::Library;
@@ -43,12 +120,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
         } else {
             settings(s, l, w)
         });
-    el().key("overlay")
-        .absolute(0., 0.)
-        .size(l.w, l.h)
-        .center()
-        .fill(gray(0).alpha(0.46))
-        .child(dialog)
+    backdrop(l).center().child(dialog)
 }
 
 fn primary(key: &str, title: &str, p: Palette, panel: Panel) -> El {
@@ -93,9 +165,9 @@ fn settings(s: &State, l: Layout, w: f32) -> El {
         "Hide empty splits"
     };
     let toggle = || {
-        button("hide-empty-splits", hide, p)
+        tab_button("hide-empty-splits", hide)
             .h(30.)
-            .child(label(hide, 12., REGULAR, p.muted))
+            .child(label(hide, 12., REGULAR, p.muted).group_color(p.ink))
             .on_press(|s: &mut State| {
                 s.mail.hide_empty = !s.mail.hide_empty;
                 s.dirty();
@@ -129,14 +201,14 @@ fn settings(s: &State, l: Layout, w: f32) -> El {
             col()
                 .h(34.)
                 .child(
-                    button(&format!("splits-{title}"), title, p)
+                    tab_button(&format!("splits-{title}"), title)
                         .h(32.)
-                        .child(label(
-                            title,
-                            12.5,
-                            REGULAR,
-                            if selected { p.ink } else { p.muted },
-                        ))
+                        .child(if selected {
+                            label(title, 12.5, REGULAR, p.ink)
+                        } else {
+                            label(title, 12.5, REGULAR, p.muted)
+                                .group_color(p.muted.mix(p.ink, 0.5))
+                        })
                         .on_press(move |s: &mut State| s.split_inactive = inactive),
                 )
                 .child(
@@ -156,123 +228,119 @@ fn settings(s: &State, l: Layout, w: f32) -> El {
     } else {
         "active-splits"
     })
-    .py(12.)
-    .gap(4.);
-    let entry = |title: &str, info: &str| {
-        col()
-            .w(0.)
-            .grow(1.)
-            .gap(4.)
-            .child(line(title, 12.5, MEDIUM, p.ink))
-            .child(line(info, 12., REGULAR, p.muted))
-    };
-    let open = |f: Folder, info: &str| {
-        button(&format!("split-open-{}", f.name()), f.name(), p)
-            .h(49.)
-            .w_full()
-            .child(entry(f.name(), info))
-            .on_press(move |s: &mut State| s.choose(f))
-    };
-    if !inactive {
-        list = list.child(open(
-            Folder::Important,
-            "Personal and high-priority conversations.",
-        ));
-    }
-    let action = if inactive { "Activate" } else { "Deactivate" };
-    if s.mail.hide_calendar_split == inactive {
-        list = list.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(6.)
-                .child(
-                    button("split-calendar", "Calendar", p)
-                        .h(49.)
-                        .child(entry(
-                            "Calendar",
-                            "Calendar invitations and meeting updates.",
-                        ))
-                        .on_press(|s: &mut State| s.edit_split(CALENDAR_QUERY))
-                        .w(0.)
-                        .grow(1.),
-                )
-                .child(
-                    button("calendar-open", "Open Calendar split", p)
-                        .size(26., 32.)
-                        .child(icon(&RIGHT, 14.).color(p.muted))
-                        .on_press(|s: &mut State| s.search(CALENDAR_QUERY.into())),
-                )
-                .child(
-                    button("toggle-calendar", action, p)
-                        .px(5.)
-                        .h(32.)
-                        .child(label(action, 12., REGULAR, p.muted))
-                        .on_press(|s: &mut State| {
-                            s.mail.hide_calendar_split = !s.mail.hide_calendar_split;
-                            s.dirty();
-                        }),
-                ),
-        );
-    }
-    let queries = if inactive {
-        &s.mail.inactive_splits
-    } else {
-        &s.mail.splits
-    };
-    for (i, q) in queries.iter().enumerate() {
-        let query = q.clone();
-        let target = q.clone();
-        let edit = q.clone();
-        let title = s.split_name(q);
-        list = list.child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(6.)
-                .child(
-                    button(&format!("split-edit-{i}"), title, p)
-                        .w(0.)
-                        .grow(1.)
-                        .h(49.)
-                        .child(entry(
-                            title,
-                            if title == q { "Custom Gmail search" } else { q },
-                        ))
-                        .on_press(move |s: &mut State| s.edit_split(&edit)),
-                )
-                .child(
-                    button(&format!("split-open-{i}"), "Open split", p)
-                        .size(26., 32.)
-                        .child(icon(&RIGHT, 14.).color(p.muted))
-                        .on_press(move |s: &mut State| s.search(target.clone())),
-                )
-                .child(
-                    button(&format!("split-toggle-{i}"), action, p)
-                        .px(5.)
-                        .h(32.)
-                        .child(label(action, 12., REGULAR, p.muted))
-                        .on_press(move |s: &mut State| s.set_split(&query, inactive)),
-                ),
-        );
-    }
-    if !inactive {
-        list = list.child(open(
-            Folder::Other,
-            "Newsletters, social updates and automated messages.",
-        ));
-    } else if queries.is_empty() && !s.mail.hide_calendar_split {
+    .py(12.);
+    let mut rows = s.split_tabs(inactive).peekable();
+    if rows.peek().is_none() {
         list = list.child(label("No inactive splits", 13., REGULAR, p.muted).h(42.));
+    }
+    for (i, tab) in rows.enumerate() {
+        list = list.child(settings_row(s, l, tab, i));
     }
     content
         .child(list)
         .child(rule(p))
         .child(row().h(41.).center_y().child(line(
-            "Use Tab and Shift Tab to move between inboxes.",
+            if narrow {
+                "Drag a split to change its position."
+            } else {
+                "Drag to reorder. Use Tab and Shift Tab to switch inboxes."
+            },
             12.,
             REGULAR,
             p.muted,
         )))
+}
+
+fn settings_row(s: &State, l: Layout, tab: InboxTab, index: usize) -> El {
+    let p = l.p;
+    let inactive = s.split_inactive;
+    let title = tab.name(s);
+    let info = match &tab {
+        InboxTab::Important => "Personal and high-priority conversations.",
+        InboxTab::Other => "Newsletters, social updates and automated messages.",
+        InboxTab::Query(q) if q == CALENDAR_QUERY => "Calendar invitations and meeting updates.",
+        InboxTab::Query(q) if title == q => "Custom Gmail search",
+        InboxTab::Query(q) => q,
+    };
+    let mut tools = row().key("split-tools").center_y().child(
+        el().key("split-grip")
+            .size(28., 32.)
+            .center()
+            .child(icon(&MENU, 16.).color(p.soft)),
+    );
+    let item = if let InboxTab::Query(query) = &tab {
+        let (edit_key, open_key, toggle_key) = if query == CALENDAR_QUERY {
+            (
+                "split-calendar".into(),
+                "calendar-open".into(),
+                "toggle-calendar".into(),
+            )
+        } else {
+            let queries = if inactive {
+                &s.mail.inactive_splits
+            } else {
+                &s.mail.splits
+            };
+            let i = queries.iter().position(|v| v == query).unwrap();
+            (
+                format!("split-edit-{i}"),
+                format!("split-open-{i}"),
+                format!("split-toggle-{i}"),
+            )
+        };
+        let action = if inactive { "Activate" } else { "Deactivate" };
+        let open = tab.clone();
+        let toggle = query.clone();
+        let edit = query.clone();
+        tools = tools
+            .child(
+                el().size(28., 32.)
+                    .center()
+                    .help("Edit split")
+                    .child(icon(&GEAR, 16.).color(p.muted)),
+            )
+            .child(
+                tab_button(&open_key, "Open split")
+                    .help("Open split")
+                    .size(28., 32.)
+                    .child(icon(&RIGHT, 14.).color(p.muted).group_color(p.ink))
+                    .on_press(move |s: &mut State| open.open(s)),
+            )
+            .child(
+                tab_button(&toggle_key, action)
+                    .help(action)
+                    .size(28., 32.)
+                    .child(
+                        icon(if inactive { &PLUS } else { &MINUS }, 16.)
+                            .color(p.muted)
+                            .group_color(p.ink),
+                    )
+                    .on_press(move |s: &mut State| s.set_split(&toggle, inactive)),
+            );
+        tab_button(&edit_key, title).on_press(move |s: &mut State| s.edit_split(&edit))
+    } else {
+        let open = tab.clone();
+        tab_button(&format!("split-open-{title}"), title)
+            .on_press(move |s: &mut State| open.open(s))
+    };
+    let item = item
+        .w_full()
+        .h(52.)
+        .gap(6.)
+        .child(
+            col()
+                .w(0.)
+                .grow(1.)
+                .gap(4.)
+                .child(line(title, 12.5, MEDIUM, p.ink))
+                .child(line(info, 12., REGULAR, p.muted).group_color(p.muted.mix(p.ink, 0.5))),
+        )
+        .child(if l.touch {
+            tools
+        } else {
+            tools.group_opacity(0., 1.)
+        });
+    reorderable(item, s, l, tab, index, true)
 }
 
 fn library(s: &State, l: Layout, w: f32) -> El {

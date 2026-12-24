@@ -1,15 +1,21 @@
 //! Iridium mail.
 #![forbid(unsafe_code)]
+#[cfg(any(target_vendor = "apple", all(test, not(target_arch = "wasm32"))))]
+pub mod access;
 mod agenda;
 mod cache;
 mod commands;
 mod demo;
 mod favicons;
 mod folders;
+#[cfg(any(target_os = "ios", all(test, not(target_arch = "wasm32"))))]
+pub mod ios;
 mod mail;
 mod mime;
 mod navigation;
 mod network;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod oauth;
 mod pdf;
 mod recipients;
 mod remote_images;
@@ -119,6 +125,11 @@ fn spec() -> AppSpec<State> {
             ("splits", |s| {
                 s.mail.splits = vec!["from:alex".into(), "is:starred".into()]
             }),
+            ("split-settings", |s| {
+                s.device.theme = rune::ColorScheme::Dark;
+                s.set_split("from:github.com", true);
+                s.show(Panel::SplitSettings);
+            }),
             ("preferences", |s| s.show(Panel::Preferences)),
             ("shortcuts", |s| s.show(Panel::Shortcuts)),
             ("snippets", |s| s.show(Panel::Snippets)),
@@ -140,6 +151,11 @@ fn spec() -> AppSpec<State> {
                 s.open(0)
             }),
             ("remind", |s| s.show(Panel::Remind)),
+            ("remind-time", |s| {
+                s.device.theme = rune::ColorScheme::Dark;
+                s.show(Panel::Remind);
+                s.input.replace_text("tomorrow at 3pm");
+            }),
             ("search", |s| s.show(Panel::Search)),
             ("search-dark", |s| {
                 s.device.theme = rune::ColorScheme::Dark;

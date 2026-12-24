@@ -152,31 +152,6 @@ impl State {
         self.dirty();
         true
     }
-    fn cycle_split(&mut self, back: bool) {
-        let visible = self
-            .mail
-            .splits
-            .iter()
-            .map(String::as_str)
-            .chain((!self.mail.hide_calendar_split).then_some(crate::splits::CALENDAR_QUERY))
-            .filter(|q| self.split_visible(q))
-            .collect::<Vec<_>>();
-        let size = visible.len() + 2;
-        let pos = match self.folder {
-            Folder::Important => 0,
-            Folder::Other => 1,
-            Folder::Search => visible
-                .iter()
-                .position(|q| *q == self.query)
-                .map_or(0, |n| n + 2),
-            _ => 0,
-        };
-        match (pos + if back { size - 1 } else { 1 }) % size {
-            0 => self.choose(Folder::Important),
-            1 => self.choose(Folder::Other),
-            i => self.search(visible[i - 2].into()),
-        }
-    }
     pub fn extra(&mut self, k: &str, primary: bool, shift: bool, tx: &mut Tx) -> bool {
         if primary && (k == "?" || k == "/" && shift) {
             self.show(P::Shortcuts);
@@ -273,6 +248,9 @@ impl State {
                 _ => return self.format_body(k, shift),
             }
             return true;
+        }
+        if !primary && k == "tab" && self.screen == Screen::List {
+            return self.selected.is_empty() && self.cycle_split(shift);
         }
         if !primary && self.prefix >= now() {
             match k {
@@ -411,7 +389,6 @@ impl State {
                     self.link_index = Some(i);
                 }
             }
-            ("tab", _) => self.cycle_split(shift),
             (" ", _) if self.screen == Screen::Reader => tx.scroll_by_f64(
                 "reading-scroll",
                 None,
@@ -672,7 +649,7 @@ impl State {
                 let [sig, bcc, exclude, remind] =
                     self.fields.each_ref().map(|e| e.text.trim().to_owned());
                 if !remind.is_empty() && when(&remind).is_none() {
-                    self.toast("Enter a duration such as 30m.");
+                    self.toast("Enter a future time such as “tomorrow at 3pm”.");
                     return;
                 }
                 if !bcc.is_empty()

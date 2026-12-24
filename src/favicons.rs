@@ -132,7 +132,7 @@ impl Default for Favicons {
 }
 
 impl Favicons {
-    fn site(&self, header: &str) -> Option<Arc<str>> {
+    pub(crate) fn site(&self, header: &str) -> Option<Arc<str>> {
         let mut domains = self.domains.borrow_mut();
         if let Some(value) = domains.get(header) {
             return value.clone();
@@ -241,10 +241,7 @@ impl State {
 
 async fn download(api: Api, site: &str, persistent: bool, stale: bool) -> Option<(i64, Vec<u8>)> {
     let url = format!("https://www.google.com/s2/favicons?domain={site}&sz=64");
-    let response = api
-        .external_image(&url)
-        .timeout(Duration::from_secs(10))
-        .send()
+    let response = crate::network::send(api.external_image(&url).timeout(Duration::from_secs(10)))
         .await
         .ok()?;
     let (age, data) = match response.status().as_u16() {

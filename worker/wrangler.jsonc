@@ -1,0 +1,24 @@
+{
+  "$schema": "../target/wrangler/node_modules/wrangler/config-schema.json",
+  "name": "iridium-web",
+  "main": "index.mjs",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "dev": { "host": "127.0.0.1" },
+  "routes": [{ "pattern": "iridium.email", "custom_domain": true }],
+  "services": [{ "binding": "API", "service": "iridium-api" }],
+  "assets": {
+    "directory": "../target/worker-assets",
+    "binding": "ASSETS",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "run_worker_first": ["/", "/index.html", "/iridium_bg.wasm.gz", "/api/*"]
+  },
+  // URLs can contain mailbox addresses, search terms and one-use sign-in codes.
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": true, "head_sampling_rate": 0 }
+  }
+}

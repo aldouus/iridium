@@ -42,8 +42,16 @@ impl From<reqwest::Error> for Failure {
     }
 }
 
+#[cfg(any(target_vendor = "apple", all(test, not(target_arch = "wasm32"))))]
+pub(crate) use crate::access::send;
+
+#[cfg(not(any(target_vendor = "apple", all(test, not(target_arch = "wasm32")))))]
+pub(crate) async fn send(r: RequestBuilder) -> Result<reqwest::Response> {
+    Ok(r.send().await?)
+}
+
 async fn request(r: RequestBuilder) -> Result<Value> {
-    let response = r.send().await?;
+    let response = send(r).await?;
     let code = response.status().as_u16();
     if code == 204 {
         return Ok(Value::Null);
@@ -88,10 +96,12 @@ pub struct Api {
 impl Api {
     pub fn new(base: String, session: String, account: String) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
-        let client = Client::builder()
-            .timeout(std::time::Duration::from_secs(35))
-            .build()
-            .unwrap();
+        let client = {
+            let builder = Client::builder().timeout(std::time::Duration::from_secs(35));
+            #[cfg(any(target_vendor = "apple", test))]
+            let builder = builder.redirect(crate::access::redirects());
+            builder.build().unwrap()
+        };
         #[cfg(target_arch = "wasm32")]
         let client = Client::new();
         Self {
@@ -106,7 +116,8 @@ impl Api {
         }
     }
     fn server(&self, method: reqwest::Method, path: &str) -> RequestBuilder {
-        let r = self.client.request(method, format!("{}{path}", self.base));
+        let origin = crate::cache::transport_origin(&self.base);
+        let r = self.client.request(method, format!("{origin}{path}"));
         if self.session.is_empty() {
             r
         } else {
@@ -114,21 +125,22 @@ impl Api {
         }
     }
     pub fn external_image(&self, url: &str) -> RequestBuilder {
-        let request = self
-            .server(reqwest::Method::POST, "/images")
-            .json(&json!({"url": url}));
-        #[cfg(target_arch = "wasm32")]
-        let request = request.fetch_credentials_omit();
-        request
+        self.server(reqwest::Method::POST, "/images")
+            .json(&json!({"url": url}))
     }
 
-    pub async fn begin(&self) -> Result<(String, String)> {
+    pub async fn begin(&self, redirect: Option<&str>) -> Result<(String, String)> {
         let v = request(
             self.server(reqwest::Method::POST, "/auth/start")
-                .json(&json!({"native":!cfg!(target_arch="wasm32")})),
+                .json(&json!({"native":redirect.is_some(), "redirect":redirect})),
         )
         .await?;
-        Ok((string(&v["url"]), string(&v["proof"])))
+        let url = string(&v["url"]);
+        let proof = string(&v["proof"]);
+        if !url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?") || proof.is_empty() {
+            return Err(Failure::invalid("Iridium could not start Google sign-in."));
+        }
+        Ok((url, proof))
     }
     pub async fn exchange(&self, proof: String, code: String) -> Result<(String, String)> {
         let v = request(

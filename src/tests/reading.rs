@@ -182,6 +182,19 @@ fn cached_layout_survives_a_restart_and_only_stale_messages_need_a_refresh() {
     s.open_id(id.clone());
     assert!(s.mail.recheck.is_empty());
     let m = &mut s.mail.threads[0].messages[0];
+    let current = m.layout_version;
+    m.layout_version = 1;
+    s.open_id(id.clone());
+    assert!(s.mail.recheck.remove(&id));
+    let plain = Letter {
+        layout_version: 1,
+        layout: Some(Default::default()),
+        links: vec!["https://example.org/details".into()],
+        ..Letter::default()
+    };
+    assert!(!mime::layout::needs_refresh(&plain));
+    let m = &mut s.mail.threads[0].messages[0];
+    m.layout_version = current;
     m.incomplete = true;
     s.open_id(id.clone());
     assert!(s.mail.recheck.remove(&id));
@@ -217,7 +230,7 @@ async fn shipping_template_keeps_the_senders_layout_and_clickable_button_on_dark
                 .unwrap()
                 .fill
         };
-        assert_eq!(fill("workspace"), rune::Color::srgb_u8(0, 0, 0));
+        assert_eq!(fill("workspace"), rune::Color::srgb(0x101010));
         assert_eq!(fill("letter-0"), rune::Color::srgb_u8(255, 255, 255));
         let marker = elements
             .iter()
@@ -457,6 +470,109 @@ fn phone_agenda_and_popover_return_to_the_same_message() {
 }
 
 #[test]
+fn reminder_phrase_previews_and_applies_only_the_selected_time() {
+    let mut rt = runtime((1440., 900.));
+    type_text(&mut rt, "h");
+    type_text(&mut rt, "tomorrow at");
+    assert!(rt.find("time-hint").is_some());
+    assert!(rt.find("choice-0").is_none());
+    assert!(rt.find("agenda-scheduled-time").is_none());
+    assert!(rt.find("agenda-now").is_some());
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.panel, Panel::Remind);
+    assert!(rt.state.mail.features.jobs.is_empty());
+    type_text(&mut rt, " 3pm");
+    let due = when("tomorrow at 3pm").unwrap();
+    assert!(visible_text(&rt).contains("3:00 PM"));
+    assert_eq!(rt.state.agenda_day().unwrap().focus, Some(due));
+    assert!(rt.find("agenda-scheduled-time").is_some());
+    press(&mut rt, Key::Down);
+    assert_eq!(rt.state.choices()[rt.state.menu].0, "30m");
+    assert!((rt.state.agenda_day().unwrap().focus.unwrap() - now() - 1800).abs() <= 1);
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Tab);
+    press(&mut rt, Key::Enter);
+    assert_eq!(rt.state.panel, Panel::None);
+    let job = rt.state.mail.features.jobs.last().unwrap();
+    assert_eq!(job.due, due);
+    assert!(!job.cancel_on_reply);
+}
+
+#[test]
+fn send_later_and_reschedule_accept_typed_times() {
+    for w in [1440., 320.] {
+        let mut rt = runtime((w, 844.));
+        type_text(&mut rt, "r");
+        rt.state.editor.body.insert("Schedule test");
+        chord(&mut rt, Key::Command('l'), true, true);
+        type_text(&mut rt, "tomorrow at 3pm");
+        assert!(visible_text(&rt).contains("3:00 PM"));
+        click(&mut rt, "choice-0");
+        let job = rt.state.mail.features.jobs.last().unwrap();
+        assert_eq!(job.due, when("tomorrow at 3pm").unwrap());
+        assert!(job.cancel_on_reply);
+
+        let id = job.id.clone();
+        rt.state.choose(Folder::Outbox);
+        refresh(&mut rt);
+        click(&mut rt, &format!("scheduled-{id}"));
+        click(&mut rt, "reschedule");
+        type_text(&mut rt, "next week at noon");
+        press(&mut rt, Key::Enter);
+        assert_eq!(rt.state.mail.features.jobs.len(), 1);
+        let updated = &rt.state.mail.features.jobs[0];
+        assert_eq!(updated.id, id);
+        assert_eq!(updated.due, when("next week at noon").unwrap());
+        assert!(updated.cancel_on_reply);
+    }
+}
+
+#[test]
+fn stale_default_time_falls_back_to_a_valid_preset() {
+    let mut rt = runtime((1440., 900.));
+    rt.state.mail.default_reminder = "December 3, 2020 at 3pm".into();
+    type_text(&mut rt, "h");
+    assert_eq!(rt.state.choices()[0].0, "30m");
+    type_text(&mut rt, "tomorrow at");
+    click(&mut rt, "choice-2");
+    assert!((rt.state.mail.features.jobs[0].due - now() - 7200).abs() < 5);
+}
+
+#[test]
+fn dialogs_share_the_command_backdrop() {
+    for w in [390., 1440.] {
+        let mut rt = runtime((w, 844.));
+        rt.state.show(Panel::Commands);
+        refresh(&mut rt);
+        let expected = backdrop(&rt);
+        assert!(expected.1.a > 0.);
+        for panel in [
+            Panel::Remind,
+            Panel::Schedule,
+            Panel::Label,
+            Panel::Move,
+            Panel::Snippets,
+            Panel::SplitSettings,
+            Panel::Preferences,
+        ] {
+            rt.state.show(panel);
+            refresh(&mut rt);
+            assert_eq!(backdrop(&rt), expected, "{panel:?}");
+        }
+        if w > 390. {
+            press(&mut rt, Key::Escape);
+            rt.state.compose("new");
+            rt.state.detached = true;
+            refresh(&mut rt);
+            assert_eq!(backdrop(&rt), expected);
+            rt.state.show(Panel::Schedule);
+            refresh(&mut rt);
+            assert_eq!(backdrop(&rt), expected);
+        }
+    }
+}
+
+#[test]
 fn schedule_preview_tracks_the_time_picker_and_preserves_the_main_calendar() {
     let mut rt = runtime((1440., 900.));
     rt.state.week = 3;
@@ -465,16 +581,13 @@ fn schedule_preview_tracks_the_time_picker_and_preserves_the_main_calendar() {
     rt.state.menu = 2;
     refresh(&mut rt);
     let day = rt.state.agenda_day().unwrap();
-    assert_eq!(day.focus, when("tomorrow").unwrap());
+    assert_eq!(day.focus, when("tomorrow"));
     assert!(rt.find("agenda-scheduled-time").is_some());
     let d = rect(&rt, "dialog-Schedule");
     assert!(d[0] + d[2] < rect(&rt, "day-sidebar")[0]);
     rt.state.menu = 3;
     refresh(&mut rt);
-    assert_eq!(
-        rt.state.agenda_day().unwrap().focus,
-        when("next week").unwrap()
-    );
+    assert_eq!(rt.state.agenda_day().unwrap().focus, when("next week"));
     press(&mut rt, Key::Escape);
     assert!(rt.find("day-sidebar").is_none());
     assert_eq!(rt.state.week, 3);
@@ -513,6 +626,142 @@ fn html_keeps_links_in_place_and_footer_images_in_a_row() {
         assert_eq!(rt.take_url_requests(), [url]);
         click(&mut rt, &indices[1]);
         assert_eq!(rt.take_url_requests(), ["https://example.org/news"]);
+    }
+}
+
+#[test]
+fn newsletter_preserves_blank_paragraphs_and_line_spacing() {
+    let mut rt = runtime((1440., 1000.));
+    let message = &mut rt.state.mail.threads[0].messages[0];
+    let html = r#"<body style="font-size:14px;line-height:24px">
+        <p style="margin:0">Greeting</p>
+        <p style="margin:0"><span>&nbsp;</span></p>
+        <p style="margin:0">First paragraph</p>
+        <br>
+        <p style="margin:0">Second paragraph</p>
+        <div>   </div>
+        <div style="display:none">&nbsp;</div>
+        <p style="margin:0">Signature</p></body>"#;
+    mime::layout::decode(html, &Default::default(), message);
+    rt.state.open(0);
+    refresh(&mut rt);
+    let elements = rt.elements();
+    let top = |label| {
+        elements
+            .iter()
+            .find(|e| e.text.as_deref() == Some(label))
+            .unwrap()
+            .rect[1]
+    };
+    assert_eq!(top("First paragraph") - top("Greeting"), 48.);
+    assert_eq!(top("Second paragraph") - top("First paragraph"), 48.);
+    assert_eq!(top("Signature") - top("Second paragraph"), 24.);
+}
+
+#[test]
+fn newsletter_links_use_the_link_color_unless_the_sender_styles_them() {
+    use mime::layout::Content;
+    let mut m = Letter::default();
+    mime::layout::decode(
+        r##"<body style="color:#191919">More information
+            <a href="https://example.org/visit">here</a>
+            <a href="https://example.org/help" style="color:#116655">Help</a>
+            <a href="https://example.org/news" style="color:inherit">News</a></body>"##,
+        &Default::default(),
+        &mut m,
+    );
+    let Content::Text(runs) = &m.layout.as_deref().unwrap()[0].content else {
+        panic!("Expected inline text and links");
+    };
+    assert_eq!(runs[0].font.color, Some([25; 3]));
+    assert_eq!(runs[1].font.color, None);
+    assert_eq!(runs[2].font.color, Some([17, 102, 85]));
+    assert_eq!(runs[3].font.color, Some([25; 3]));
+}
+
+#[test]
+fn centered_newsletter_keeps_body_text_left_aligned() {
+    use mime::layout::{Alignment, Block, Content};
+    fn text_alignment(blocks: &[Block], text: &str) -> Option<Alignment> {
+        blocks.iter().find_map(|block| match &block.content {
+            Content::Text(runs) if runs.iter().any(|run| run.text == text) => {
+                Some(block.frame.align)
+            }
+            Content::Column(body) | Content::Row(body) => text_alignment(body, text),
+            _ => None,
+        })
+    }
+    for (start, end) in [
+        ("<center>", "</center>"),
+        (r#"<table><tr><td align="center">"#, "</td></tr></table>"),
+        (r#"<div style="text-align:center">"#, "</div>"),
+    ] {
+        let mut message = Letter::default();
+        let html = format!(
+            r#"{start}
+            <table width="550"><tr><td>
+                <p>Dear reader,</p>
+                <p align="left">Left</p>
+                <p style="text-align:right">Right</p>
+                <p style="text-align:center">Centered footer</p>
+            </td></tr></table>
+            <table style="text-align:center"><tr><td>Centered cell</td></tr></table>
+            <div style="max-width:550px;margin:0 auto"><p>Column body</p></div>
+            <div style="width:550px;text-align:center"><p>Centered column</p></div>
+            <p style="text-align:justify">Justified copy</p>
+            {end}"#
+        );
+        mime::layout::decode(&html, &Default::default(), &mut message);
+        let blocks = message.layout.as_deref().unwrap();
+        for (label, expected) in [
+            ("Left", Alignment::Left),
+            ("Right", Alignment::Right),
+            ("Centered footer", Alignment::Center),
+            ("Centered cell", Alignment::Center),
+            ("Dear reader,", Alignment::Auto),
+            ("Column body", Alignment::Auto),
+            ("Centered column", Alignment::Center),
+            ("Justified copy", Alignment::Left),
+        ] {
+            assert_eq!(
+                text_alignment(blocks, label),
+                Some(expected),
+                "{start} {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn centered_newsletter_positions_the_column_and_images_separately_from_the_text() {
+    for w in [1440., 390., 320.] {
+        let mut rt = runtime((w, 900.));
+        let m = &mut rt.state.mail.threads[0].messages[0];
+        m.files = vec![demo::logo()];
+        let html = r#"<table width="100%"><tr><td align="center">
+            <table width="550"><tr><td><img src="cid:mark" width="80"></td></tr>
+            <tr><td style="padding:10px">
+                <p>Dear reader,</p><p><a href="https://example.org/details">Details</a> about the event.</p>
+            </td></tr><tr><td align="center"><img src="cid:mark" width="96"></td></tr></table>
+            </td></tr></table>"#;
+        mime::layout::decode(html, &[("mark".into(), 0)].into(), m);
+        rt.state.open(0);
+        refresh(&mut rt);
+        let [x, _, width, _] = rect(&rt, "html-0");
+        for key in ["inline-0-0", "inline-0-3"] {
+            let [left, _, size, _] = rect(&rt, key);
+            assert!((left + size / 2. - x - width / 2.).abs() < 1.);
+        }
+        let start = x + (width - 550.).max(0.) / 2. + 10.;
+        let [_, y, _, h] = rt.find_by_role("link", "Details").unwrap().rect;
+        rt.pointer_down(start + 3., y + h / 2.);
+        rt.pointer_up(start + 3., y + h / 2.);
+        refresh(&mut rt);
+        assert_eq!(
+            rt.take_url_requests(),
+            ["https://example.org/details"],
+            "width {w}"
+        );
     }
 }
 

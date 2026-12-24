@@ -19,19 +19,19 @@ Start the server from the workspace root with `cargo run --locked -p iridium-ser
 
 Provide a stable data key through your deployment secret store. For local use, the service generates a key beside a new database. Back up the key separately. Startup checks the key before the worker changes any jobs.
 
-Use one service process per database. The worker recovers interrupted jobs when the service starts. The Fly configuration mounts `/data` and keeps one machine active. Set the public origin and Google redirect URI to match your deployment.
+Use one service process per database. The worker recovers interrupted jobs when the service starts. Set the public origin and Google redirect URI to match your deployment. The [hosted API](../../worker/api/README.md) runs on Cloudflare Workers.
 
 ## Sign-in and access
 
 The app requests profile, email and Gmail access. It uses Gmail modify for mail and [send-as addresses](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.settings.sendAs/list). It reads [calendar colors](https://developers.google.com/workspace/calendar/api/v3/reference/colors/get) and the calendar list. It requests calendar event access to [update your RSVP](https://developers.google.com/workspace/calendar/api/v3/reference/events/patch). Reconnect older accounts to grant these permissions. Chat access is read-only.
 
-1. Send `POST /auth/start` with an empty JSON object for web sign-in. Use `{"native":true}` for a manual code. Include the active bearer token to link an account.
+1. Send `POST /auth/start` with `{}` for web sign-in. For iOS and macOS, use `{"native":true,"redirect":"email.iridium.mail:/oauth/google"}`. Include the active bearer token to link an account.
 2. Keep the returned `proof` on the initiating device. Open the returned `url` in the browser.
 3. Google returns to the configured callback. The service issues a one-use code. The code expires after five minutes.
 4. Send `POST /auth/exchange` with `code` and `proof`. Include the original authorization header when linking accounts.
 5. Use the returned session in `Authorization: Bearer SESSION`. Sessions expire after 30 days.
 
-A native integration can supply a loopback HTTP `redirect` with an explicit port. The browser returns to the configured app origin by default.
+Other desktop clients can supply a loopback HTTP `redirect` with an explicit port. The browser returns to the configured app origin for web sign-in. Only older native clients omit `redirect` and receive a code for manual entry.
 
 ## Account API
 

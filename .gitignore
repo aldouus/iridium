@@ -12,3 +12,8 @@ dist/
 *.db.key
 *.db-journal
 .docs/
+.wrangler/
+worker/api/node_modules/
+worker/api/.dev.vars*
+tests/ios/*.xcodeproj/xcuserdata/
+tests/ios/*.xcodeproj/project.xcworkspace/

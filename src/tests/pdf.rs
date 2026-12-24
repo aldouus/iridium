@@ -3,6 +3,7 @@ use reader_rune_view::{
     Fit,
     reader_core::{CancelToken, RenderRequest},
 };
+use rune::TouchPhase::{Ended, Moved, Started};
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -81,6 +82,141 @@ async fn protected_pdf_uses_a_temporary_masked_input() {
     press(&mut rt, Key::Escape);
     assert!(rt.state.pdf.password.is_empty());
     assert!(rt.state.pdf.active().is_none());
+}
+
+async fn touch_preview(file: File) -> Runtime<State> {
+    let mut rt = runtime((390., 844.));
+    rt.set_touch_controls(true);
+    rt.state.open(15);
+    rt.state.show(Panel::Attachment);
+    rt.state.preview_file(file);
+    rt.invalidate();
+    wait_for(&mut rt, "preview-pdf-viewport").await;
+    rt
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", test)]
+async fn pdf_touch_swipe_scrolls_over_text() {
+    let mut rt = touch_preview(demo::guide()).await;
+    let (_, y) = rt.find("preview-pdf-viewport").unwrap();
+    // The first paragraph of the two-page sample is near the viewport center.
+    let start = y - 10.;
+    rt.touch(1, Started, 144., start, 0.);
+    for i in 1..=10 {
+        rt.touch(1, Moved, 144., start - i as f32 * 20., i as f64 / 60.);
+        rt.frame(1. / 60.);
+    }
+    rt.touch(1, Ended, 144., start - 200., 0.18);
+    rt.frame(1. / 60.);
+    let pdf = rt.state.pdf.viewer();
+    assert!(
+        pdf.scroll()[1] > 100.,
+        "scroll {:?}, selected {:?}",
+        pdf.scroll(),
+        pdf.selected_text()
+    );
+    assert!(pdf.selection().is_none());
+    let release = pdf.scroll()[1];
+    rt.frame(1. / 60.);
+    rt.frame(1. / 60.);
+    let coast = rt.state.pdf.viewer().scroll()[1];
+    assert!(coast > release, "a flick should continue after release");
+    rt.touch(2, Started, 144., start - 200., 1.);
+    rt.frame(1. / 60.);
+    let stop = rt.state.pdf.viewer().scroll()[1];
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.pdf.viewer().scroll()[1], stop);
+    rt.touch(2, Moved, 144., start + 150., 1.15);
+    rt.touch(2, Ended, 144., start + 150., 1.17);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pdf.viewer().scroll()[1] < 10.);
+    assert!(rt.state.pdf.viewer().selection().is_none());
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", test)]
+async fn pdf_text_selection_needs_a_mouse_or_a_long_press() {
+    let mut rt = touch_preview(demo::guide()).await;
+    let (_, y) = rt.find("preview-pdf-viewport").unwrap();
+    let start = y - 10.;
+    rt.touch(1, Started, 144., start, 0.);
+    rt.frame(0.6);
+    rt.touch(1, Moved, 144., start - 200., 0.7);
+    rt.touch(1, Ended, 144., start - 200., 0.75);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pdf.viewer().selected_text().is_some());
+    assert_eq!(rt.state.pdf.viewer().scroll()[1], 0.);
+    rt.state.pdf.viewer_mut().clear_selection();
+    rt.pointer_down(144., start);
+    rt.pointer_move(144., start - 200.);
+    rt.pointer_up(144., start - 200.);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pdf.viewer().selected_text().is_some());
+    assert_eq!(rt.state.pdf.viewer().scroll()[1], 0.);
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", test)]
+async fn pdf_touch_pinch_zooms_then_one_finger_pans() {
+    let mut rt = touch_preview(demo::guide()).await;
+    let (x, y) = rt.find("preview-pdf-viewport").unwrap();
+    let initial = rt.state.pdf.viewer().zoom();
+    rt.touch(1, Started, x - 50., y, 0.);
+    rt.touch(2, Started, x + 50., y, 0.01);
+    rt.frame(1. / 60.);
+    for i in 1..=10 {
+        let dx = 50. + i as f32 * 5.;
+        let time = i as f64 * 0.012;
+        rt.touch(1, Moved, x - dx, y, time);
+        rt.touch(2, Moved, x + dx, y, time + 0.001);
+        rt.frame(1. / 60.);
+    }
+    rt.touch(2, Ended, x + 100., y, 0.16);
+    rt.touch(1, Ended, x - 100., y, 0.17);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pdf.viewer().zoom() > initial * 1.4);
+    let start = rt.state.pdf.viewer().scroll()[0];
+    rt.touch(3, Started, x, y, 1.);
+    rt.touch(3, Moved, x - 80., y, 1.1);
+    rt.touch(3, Ended, x - 80., y, 1.3);
+    rt.frame(1. / 60.);
+    assert!(rt.state.pdf.viewer().scroll()[0] > start + 50.);
+    assert!(rt.state.pdf.viewer().selection().is_none());
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+#[cfg_attr(target_arch = "wasm32", test)]
+async fn pdf_link_requires_a_tap() {
+    // Add a page-wide link as an incremental PDF update to the sample.
+    let mut file = demo::guide();
+    let mut data = include_str!("../demo/open-house.pdf").to_string();
+    let prev = data.rfind("\nxref\n").unwrap() + 1;
+    let page = data.len();
+    data.push_str(
+        "3 0 obj\n<< /Type /Page /Parent 2 0 R /Contents 7 0 R\n\
+        /Annots [ << /Type /Annot /Subtype /Link /Rect [0 0 540 700]\n\
+        /A << /S /URI /URI (https://example.org/guide) >> >> ] >>\nendobj\n",
+    );
+    let start = data.len();
+    data.push_str(&format!(
+        "xref\n3 1\n{page:010} 00000 n \ntrailer\n\
+        << /Size 9 /Root 1 0 R /Prev {prev} >>\nstartxref\n{start}\n%%EOF\n"
+    ));
+    file.size = data.len() as u64;
+    file.data = B64.encode(data).into();
+    let mut rt = touch_preview(file).await;
+    let (x, y) = rt.find("preview-pdf-viewport").unwrap();
+    rt.touch(1, Started, x, y, 0.);
+    rt.touch(1, Ended, x, y, 0.02);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.take_url_requests(), ["https://example.org/guide"]);
+    rt.touch(2, Started, x, y, 1.);
+    rt.frame(1. / 60.);
+    rt.touch(2, Moved, x, y - 200., 1.14);
+    rt.touch(2, Ended, x, y - 200., 1.16);
+    rt.frame(1. / 60.);
+    assert!(rt.take_url_requests().is_empty());
 }
 
 #[cfg_attr(not(target_arch = "wasm32"), tokio::test)]

@@ -264,13 +264,18 @@ async fn web_and_native_sign_in_share_an_identity_but_prevent_foreign_linking() 
         .build()
         .unwrap();
     let mut account = None;
-    for (native, user, status) in [(true, "", 200), (false, "", 200), (false, "v", 409)] {
+    for (native, redirect, user, status) in [
+        (true, None, "", 200),
+        (true, Some(iridium_types::APPLE_CALLBACK), "", 200),
+        (false, None, "", 200),
+        (false, None, "v", 409),
+    ] {
         let (_, start) = request(
             &s,
             "POST",
             "/auth/start",
             user,
-            json!({"native":native}),
+            json!({"native":native,"redirect":redirect}),
             200,
         )
         .await;
@@ -283,7 +288,7 @@ async fn web_and_native_sign_in_share_an_identity_but_prevent_foreign_linking() 
             .send()
             .await
             .unwrap();
-        let grant = if native {
+        let grant = if native && redirect.is_none() {
             assert_eq!(callback.status(), 200);
             let page = callback.text().await.unwrap();
             assert!(!page.contains("secret"));
@@ -292,7 +297,7 @@ async fn web_and_native_sign_in_share_an_identity_but_prevent_foreign_linking() 
             assert_eq!(callback.status(), 303);
             let location = callback.headers()["location"].to_str().unwrap();
             let (origin, code) = location.split_once("?code=").unwrap();
-            assert_eq!(origin, s.config.origin);
+            assert_eq!(origin, redirect.unwrap_or(&s.config.origin));
             code.to_owned()
         };
         let body = json!({"code":grant,"proof":start["proof"]});

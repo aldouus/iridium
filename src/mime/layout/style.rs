@@ -137,10 +137,6 @@ impl Style {
         let tag = el.value().name();
         let mut style = Self {
             font: self.font.clone(),
-            frame: Frame {
-                align: self.frame.align,
-                ..Frame::default()
-            },
             pre: self.pre,
             cells: self.cells,
             ..Self::default()
@@ -197,6 +193,10 @@ impl Style {
                 .map(str::trim)
                 .filter(|s| s.len() <= 8192 && web_url(s))
                 .map(String::from);
+            if style.font.link.is_some() {
+                // Use the reader's link color unless the sender styles this link.
+                style.font.color = None;
+            }
         }
         for attr in ["width", "height", "align", "color", "bgcolor"] {
             if let Some(v) = el.attr(attr) {
@@ -219,13 +219,31 @@ impl Style {
         {
             for part in attrs.split(';') {
                 if let Some((name, value)) = part.split_once(':') {
-                    style.apply(
-                        name.trim(),
-                        value.trim().trim_end_matches("!important").trim(),
-                        &mut margin,
-                    );
+                    let name = name.trim();
+                    let value = value.trim().trim_end_matches("!important").trim();
+                    match (name, value) {
+                        ("text-align", "inherit" | "unset") => style.frame.align = self.frame.align,
+                        ("color", "inherit" | "unset" | "currentcolor") => {
+                            style.font.color = self.font.color
+                        }
+                        _ => style.apply(name, value, &mut margin),
+                    }
                 }
             }
+        }
+        // Newsletter wrappers center the column as a whole. A table or a
+        // bounded content column starts its own text flow. Keep any explicit
+        // alignment on that element, including CSS inherited by its cells.
+        let frame = &mut style.frame;
+        let column = matches!(tag, "div" | "main" | "article" | "section")
+            && (matches!(frame.width, Some(Width::Px(_)))
+                || matches!(frame.max_width, Some(Width::Px(_))));
+        if tag == "table" || column {
+            if frame.placement == Alignment::Auto {
+                frame.placement = self.frame.align;
+            }
+        } else if frame.align == Alignment::Auto {
+            frame.align = self.frame.align;
         }
         style.hidden |= el.attr("hidden").is_some() || (style.height == Some(0) && tag == "img");
         style.frame.fit = tag == "a"
@@ -262,6 +280,7 @@ impl Style {
                 *align = match v {
                     "center" | "middle" => Alignment::Center,
                     "left" | "start" => Alignment::Left,
+                    "justify" | "initial" if name == "text-align" => Alignment::Left,
                     "right" | "end" => Alignment::Right,
                     _ => *align,
                 }

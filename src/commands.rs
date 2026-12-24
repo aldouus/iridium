@@ -20,7 +20,6 @@ pub enum Command {
     Theme,
     SetTheme(ColorScheme),
     Settings,
-    CalendarSplit,
     Side,
     Refresh,
     Send(bool),
@@ -412,7 +411,6 @@ impl State {
         let old_screen = self.screen;
         self.panel = P::None;
         match c {
-            CalendarSplit => self.search(crate::splits::CALENDAR_QUERY.into()),
             Settings => {
                 self.settings_cursor = if self.settings_cursor.is_some() {
                     None
@@ -650,35 +648,29 @@ impl State {
             P::Commands | P::Shortcuts => {
                 commands(self).into_iter().map(|(_, n, k)| (n, k)).collect()
             }
-            P::Remind | P::Schedule => [
-                if self.mail.default_reminder.is_empty() || self.panel == P::Schedule {
-                    "30m"
-                } else {
-                    self.mail.default_reminder.as_str()
-                },
-                "2h",
-                "tomorrow",
-                "next week",
-            ]
-            .iter()
-            .map(|v| {
-                let time = chrono::DateTime::from_timestamp(when(v).unwrap(), 0)
-                    .unwrap()
-                    .with_timezone(&chrono::Local);
-                (v.to_string(), time.format("%a, %-I:%M %p").to_string())
-            })
-            .chain(
-                self.smart_times
-                    .iter()
-                    .filter(|_| self.panel == P::Schedule)
-                    .map(|(name, due)| {
-                        let time = chrono::DateTime::from_timestamp(*due, 0)
-                            .unwrap()
-                            .with_timezone(&chrono::Local);
-                        (name.clone(), time.format("%a, %-I:%M %p").to_string())
-                    }),
-            )
-            .collect(),
+            P::Remind | P::Schedule => self
+                .time_rows()
+                .map(|(name, due)| {
+                    let Some(due) = due else {
+                        return ("Enter a future date and time.".into(), String::new());
+                    };
+                    let time = chrono::DateTime::from_timestamp(due, 0)
+                        .unwrap()
+                        .with_timezone(&chrono::Local);
+                    if let Some(name) = name {
+                        (name, time.format("%a, %-I:%M %p").to_string())
+                    } else {
+                        (
+                            time.format("%a, %b %-d, %Y").to_string(),
+                            format!(
+                                "{} {}",
+                                time.format("%-I:%M %p"),
+                                crate::ui::zone_label(time)
+                            ),
+                        )
+                    }
+                })
+                .collect(),
             P::JumpLabel | P::Label | P::Move => {
                 let mut names: Vec<_> = self
                     .mail
@@ -717,12 +709,64 @@ impl State {
             _ => self.more_choices(),
         }
     }
-    pub fn schedule_time(&self, value: &str) -> Option<i64> {
-        self.smart_times
-            .iter()
-            .find(|(name, _)| self.panel == P::Schedule && name == value)
-            .map(|(_, time)| *time)
-            .or_else(|| when(value))
+    pub(crate) fn schedule_options(&self) -> impl Iterator<Item = (String, i64)> {
+        let first = if self.mail.default_reminder.is_empty() || self.panel == P::Schedule {
+            "30m"
+        } else {
+            &self.mail.default_reminder
+        };
+        std::iter::once_with(move || {
+            when(first)
+                .map(|due| (first.to_owned(), due))
+                .unwrap_or_else(|| ("30m".into(), now() + 1800))
+        })
+        .chain(
+            ["2h", "tomorrow", "next week"]
+                .into_iter()
+                .filter_map(|v| when(v).map(|due| (v.to_owned(), due))),
+        )
+        .chain(
+            self.smart_times
+                .iter()
+                .filter(|_| self.panel == P::Schedule)
+                .cloned(),
+        )
+    }
+    // Reserve the first row while typing, even for an incomplete phrase. Enter
+    // must never silently fall through to a preset such as "30m".
+    fn time_rows(&self) -> impl Iterator<Item = (Option<String>, Option<i64>)> {
+        let input = self.input.text.trim();
+        let custom = (!input.is_empty()).then(|| (None, when(input)));
+        custom.into_iter().chain(
+            self.schedule_options()
+                .map(|(name, due)| (Some(name), Some(due))),
+        )
+    }
+    pub(crate) fn selected_time(&self) -> Option<i64> {
+        self.time_rows()
+            .nth(self.menu)?
+            .1
+            .filter(|due| *due > now())
+    }
+    pub(crate) fn apply_time(&mut self, due: i64, tx: &mut Tx) {
+        match self.panel {
+            P::Schedule => {
+                if let Some((job, _)) = &self.scheduled {
+                    self.change_schedule(job.clone(), Some(due), false)
+                } else {
+                    self.deliver(false, false, Some(due))
+                }
+            }
+            P::Remind if self.screen == Screen::Compose => {
+                self.editor.source.reminder = Some((due, self.if_no_reply));
+                self.dirty();
+                self.back();
+                self.toast("Reminder set for this draft.");
+                tx.focus_when_shown("body", false);
+            }
+            P::Remind => self.reminders(Some(due)),
+            _ => (),
+        }
     }
     pub fn submit(&mut self, tx: &mut Tx) {
         let p = self.panel;
@@ -741,7 +785,7 @@ impl State {
             }
             P::Split => self.save_split(),
             P::Folders => self.open_folder_entry(i),
-            P::Label | P::Move | P::Remind | P::Schedule => {
+            P::Label | P::Move => {
                 let value = if v.is_empty() {
                     self.choices()
                         .get(i)
@@ -750,29 +794,14 @@ impl State {
                 } else {
                     v
                 };
-                if matches!(p, P::Label | P::Move) {
-                    self.label(value, p == P::Move);
-                    return;
-                }
-                let Some(due) = self.schedule_time(&value) else {
-                    self.toast("Use 30m, 2h, 1d or tomorrow.");
+                self.label(value, p == P::Move);
+            }
+            P::Remind | P::Schedule => {
+                let Some(due) = self.selected_time() else {
+                    self.toast("Try “tomorrow at 3pm” or “in two hours”.");
                     return;
                 };
-                if p == P::Schedule {
-                    if let Some((job, _)) = &self.scheduled {
-                        self.change_schedule(job.clone(), Some(due), false)
-                    } else {
-                        self.deliver(false, false, Some(due))
-                    }
-                } else if self.screen == Screen::Compose {
-                    self.editor.source.reminder = Some((due, self.if_no_reply));
-                    self.dirty();
-                    self.back();
-                    self.toast("Reminder set for this draft.");
-                    tx.focus_when_shown("body", false);
-                } else {
-                    self.reminders(Some(due))
-                }
+                self.apply_time(due, tx);
             }
             P::Snippets => self.insert(i),
             P::LocalDrafts => {
@@ -793,7 +822,6 @@ impl State {
                 self.panel = P::None;
                 self.toast("Preferences saved");
             }
-            P::Code => self.exchange(v),
             P::Disconnect => self.end_session(true),
             P::ConfirmLogout => self.end_session(false),
             _ => self.more_submit(tx),
@@ -802,6 +830,9 @@ impl State {
     pub fn key(&mut self, e: &KeyEvent, tx: &mut Tx) -> bool {
         let primary = e.mods.cmd || e.mods.ctrl;
         let shift = e.mods.shift;
+        if e.key == Key::Tab && (primary || e.mods.alt) {
+            return false;
+        }
         if self.screen == Screen::Compose
             && self.panel == Panel::None
             && !primary
@@ -838,9 +869,6 @@ impl State {
                 && tx.focused() == Some("body")
                 && self.editor.body.range().0 != self.editor.body.range().1)
         {
-            if self.panel == P::Code {
-                self.back();
-            }
             self.show(P::Commands);
             return true;
         }

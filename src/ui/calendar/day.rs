@@ -280,8 +280,9 @@ pub(in crate::ui) fn sidebar(s: &State, l: Layout, day: Day<'_>) -> El {
         })
         .collect::<Vec<_>>();
     columns(&mut slots);
+    let time = now();
     let mut focus = if origin == date && day.invite.is_none_or(|i| !i.event.all_day) {
-        hour(day.focus)
+        hour(day.focus.unwrap_or(time))
     } else {
         9.
     };
@@ -301,18 +302,20 @@ pub(in crate::ui) fn sidebar(s: &State, l: Layout, day: Day<'_>) -> El {
                 .w((w - 4.).max(1.)),
         );
     }
-    if day.invite.is_none() && origin == date {
+    if day.invite.is_none()
+        && origin == date
+        && let Some(due) = day.focus
+    {
         let blue = Color::srgb_u8(59, 148, 220);
         grid = grid.child(
             el().key("agenda-scheduled-time")
-                .absolute(gutter, hour(day.focus) * step)
+                .absolute(gutter, hour(due) * step)
                 .h(2.)
                 .w(lane_width)
                 .fill(blue)
                 .child(el().absolute(0., -3.).size(8., 8.).fill(blue).radius(4.)),
         );
     }
-    let time = now();
     if (day.start..day.end).contains(&time) {
         let red = Color::srgb_u8(246, 75, 87);
         grid = grid.child(
@@ -325,7 +328,7 @@ pub(in crate::ui) fn sidebar(s: &State, l: Layout, day: Day<'_>) -> El {
         );
     }
     let initial = (focus - visible * 0.5).clamp(0., (24. - visible).max(0.));
-    let key = format!("day-scroll-{date}-{}", day.focus / 60);
+    let key = format!("day-scroll-{date}-{}", day.focus.unwrap_or_default() / 60);
     pane.child(
         scroll(&key)
             .on_mount(move |s: &mut State, tx: &mut Tx| {

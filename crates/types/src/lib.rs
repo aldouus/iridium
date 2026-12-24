@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 mod route;
 pub use route::MailRoute;
 
+/// The system authentication session receives only an Iridium grant.
+pub const APPLE_CALLBACK: &str = "email.iridium.mail:/oauth/google";
+
 // Gmail inserts this local notification into the owner's mailbox only.
 pub const REMINDER_FROM: &str = "reminder@iridium.invalid";
 pub const REMINDER_HEADER: &str = "X-Iridium-Reminder";

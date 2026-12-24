@@ -5,14 +5,6 @@ use iridium_types::Change;
 pub fn overlay(s: &State, l: Layout) -> El {
     let kind = s.panel;
     let dark = matches!(kind, Commands | Remind | Schedule | Label | Move | Snippets);
-    let backdrop = || {
-        let layer = el().key("overlay").absolute(0., 0.).size(l.w, l.h);
-        if dark && kind != Commands {
-            layer
-        } else {
-            layer.fill(gray(0).alpha(0.34))
-        }
-    };
     let p = if dark { Palette::new(true) } else { l.p };
     let scheduling = matches!(kind, Remind | Schedule | Scheduled) && l.aside > 0.;
     let area = if scheduling { l.main } else { l.w };
@@ -21,7 +13,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
     let (title, prompt) = match kind {
         Commands => ("Iridium Command", "Type a command"),
         Search => return search::overlay(s, l),
-        Remind => ("Remind me", "Try 30m, 2h, 1d or tomorrow"),
+        Remind => ("Remind me", "Try tomorrow at 3pm or 30m"),
         Scheduled => ("Message preview", ""),
         Schedule => (
             if s.scheduled.is_some() {
@@ -29,7 +21,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
             } else {
                 "Send later"
             },
-            "Try 30m, 2h, 1d or tomorrow",
+            "Try tomorrow at 3pm or 30m",
         ),
         Label => ("Label", "Find or create a label"),
         Move => ("Move to", "Find or create a label"),
@@ -58,11 +50,10 @@ pub fn overlay(s: &State, l: Layout) -> El {
         Snippets => ("Snippets", ""),
         LocalDrafts => ("Drafts on this device", ""),
         SaveSnippet => ("Save snippet", ""),
-        Code => ("Connect Google", "Paste your one-time code"),
         Disconnect => ("Disconnect account", ""),
         ConfirmLogout => ("Sign out", ""),
         Preferences => ("Personalization", ""),
-        Folders => return backdrop().child(drawer::view(s, l)),
+        Folders => return backdrop(l).child(drawer::view(s, l)),
         Day => {
             let Some(day) = s.agenda_day() else {
                 return el();
@@ -82,7 +73,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
             if s.agenda.popover.is_some() {
                 day_view = day_view.child(calendar::popover(s, l));
             }
-            return backdrop().child(day_view);
+            return backdrop(l).child(day_view);
         }
         Event => return calendar::popover(s, l),
         Attachment => return attachments::preview(s, l),
@@ -159,7 +150,13 @@ pub fn overlay(s: &State, l: Layout) -> El {
                 .color(p.ink)
                 .placeholder(prompt, p.soft)
                 .on_edit(|s: &mut State| &mut s.input)
-                .on_input_change(|s: &mut State, _| s.menu = 0)
+                .on_input_change(|s: &mut State, tx: &mut Tx| {
+                    s.menu = 0;
+                    if matches!(s.panel, Remind | Schedule) {
+                        s.agenda.browse = Option::None;
+                        tx.scroll_to_y("choices", 0.);
+                    }
+                })
                 .on_submit(|s: &mut State, tx: &mut Tx| s.submit(tx)),
         );
     }
@@ -185,6 +182,17 @@ pub fn overlay(s: &State, l: Layout) -> El {
         let mut last_section = Option::None;
         let reference = (kind == Shortcuts).then(|| crate::commands::commands(s));
         for (i, (name, hint)) in choices.iter().enumerate() {
+            if matches!(kind, Remind | Schedule) && hint.is_empty() {
+                items = items.child(
+                    row()
+                        .key("time-hint")
+                        .h(44.)
+                        .px(padx)
+                        .center_y()
+                        .child(line(name, 14., REGULAR, p.muted)),
+                );
+                continue;
+            }
             if let Some(reference) = &reference {
                 let section = crate::commands::section(reference[i].0, name, hint);
                 if last_section != Some(section) {
@@ -215,7 +223,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
                             .radius(4.)
                             .center()
                             .fill(gray(116))
-                            .child(label(key, 12., REGULAR, gray(255))),
+                            .child(label(key, 12., REGULAR, gray(LIGHT))),
                     );
                 }
                 items = items.child(
@@ -241,7 +249,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
                 item = item.fill(p.selected)
             }
             let title = line(name, 14., REGULAR, p.ink);
-            item = if kind == Schedule {
+            item = if matches!(kind, Schedule | Remind) {
                 item.child(title.w(0.).grow(1.))
             } else {
                 item.child(title).child(spacer())
@@ -251,7 +259,7 @@ pub fn overlay(s: &State, l: Layout) -> El {
             }
             items = items.child(item.on_press(move |s: &mut State, tx: &mut Tx| {
                 s.menu = i;
-                if matches!(s.panel, Remind | Schedule | Label | Move)
+                if matches!(s.panel, Label | Move)
                     && let Some((choice, _)) = s.choices().get(i)
                 {
                     s.input.replace_text(choice.clone())
@@ -534,7 +542,6 @@ pub fn overlay(s: &State, l: Layout) -> El {
             | Comment
             | Hyperlink
             | SaveSnippet
-            | Code
             | Disconnect
             | ConfirmLogout
             | Label
@@ -543,7 +550,6 @@ pub fn overlay(s: &State, l: Layout) -> El {
         let action = match kind {
             Disconnect => "Disconnect",
             ConfirmLogout => "Sign out",
-            Code => "Connect",
             Ask => "Ask",
             Comment => "Add comment",
             Hyperlink => "Insert",
@@ -567,5 +573,6 @@ pub fn overlay(s: &State, l: Layout) -> El {
     } else {
         dialog = dialog.child(el().h(12.))
     }
-    backdrop().w(area).center().child(dialog)
+    // Dim the full workspace but keep the scheduling dialog beside the calendar.
+    backdrop(l).child(el().w(area).h_full().center().child(dialog))
 }

@@ -5,7 +5,14 @@ mod html;
 mod invitation;
 mod message;
 
+fn native_reader(s: &State) -> bool {
+    cfg!(target_os = "ios") && s.screen == Screen::Reader
+}
+
 fn page_width(s: &State, l: Layout) -> f32 {
+    if native_reader(s) {
+        return (l.main - 40.).clamp(1., 685.);
+    }
     let invitation = s
         .current()
         .is_some_and(|t| t.messages.iter().any(|m| !m.invitations.is_empty()));
@@ -13,7 +20,47 @@ fn page_width(s: &State, l: Layout) -> f32 {
 }
 
 fn body_width(s: &State, l: Layout) -> f32 {
+    if native_reader(s) {
+        return page_width(s, l);
+    }
     page_width(s, l) - if l.phone { 34. } else { 64. }
+}
+
+// Keep the last line and notices clear of the floating controls. The compact
+// layout in MessageController puts both groups on a single row.
+pub(super) fn controls_inset(l: Layout) -> f32 {
+    if l.h < 400. && l.w >= 560. { 80. } else { 144. }
+}
+
+fn mobile_reader(s: &State, l: Layout, thread: &Thread, content: El) -> El {
+    let width = page_width(s, l);
+    let mut heading = col().w_full().pt(8.).pb(7.).child(
+        text(thread.last().subject.clone())
+            .font(ui_font(19., MEDIUM).lh(25.))
+            .color(l.p.ink)
+            .w_full()
+            .wrap_anywhere(),
+    );
+    if !thread.last().unsubscribe.is_empty() {
+        heading = heading.child(
+            row().pt(4.).child(
+                button("reader-unsubscribe", "Unsubscribe", l.p)
+                    .h(44.)
+                    .child(label("Unsubscribe", 15., REGULAR, html::blue(l.p.dark)))
+                    .on_press(|s: &mut State, tx: &mut Tx| s.run(Command::Unsubscribe, tx)),
+            ),
+        );
+    }
+    scroll("reading-scroll").child(
+        row().pl((l.main - width) / 2.).child(
+            col()
+                .key("reading-column")
+                .w(width)
+                .child(heading)
+                .child(content)
+                .child(el().h(controls_inset(l))),
+        ),
+    )
 }
 
 fn page(s: &State, l: Layout, title: &str, content: El) -> El {
@@ -132,6 +179,10 @@ fn page(s: &State, l: Layout, title: &str, content: El) -> El {
         stick_bottom: inline_reply,
     });
     let column = row().child(el().w(margin)).child(body);
+    // UIKit supplies the compose toolbar on iOS.
+    if cfg!(target_os = "ios") {
+        return scroll.child(column);
+    }
     if event && !l.phone {
         col().child(head).child(scroll.child(column))
     } else {
@@ -181,6 +232,9 @@ pub fn reader(s: &State, l: Layout) -> El {
         for note in notes {
             content = content.child(paragraph(&format!("Private comment · {note}"), p));
         }
+    }
+    if cfg!(target_os = "ios") {
+        return mobile_reader(s, l, t, content);
     }
     content = content
         .child(
@@ -233,28 +287,45 @@ fn paragraph(value: &str, p: Palette) -> El {
 }
 
 fn conversation(s: &State, l: Layout, t: &Thread) -> El {
+    let flat = native_reader(s);
     let mut content = col().w_full().gap(12.);
     for (i, m) in t.messages.iter().enumerate() {
         let expanded = s.expanded.contains(&i);
-        let p = if expanded { html::palette(m, l.p) } else { l.p };
-        // The marker touches both surfaces. Pure black disappears against
-        // a dark workspace when the message itself uses light paper.
-        let focus = (s.screen == Screen::Reader && s.message == i)
-            .then_some(if p.dark == l.p.dark { p.ink } else { p.soft });
+        let paper = if expanded { html::palette(m, l.p) } else { l.p };
+        let p = if flat { l.p } else { paper };
+        let workspace = l.p;
         let l = Layout { p, ..l };
-        let mut body = col()
-            .w(0.)
-            .grow(1.)
-            .px(if l.phone { 15. } else { 30. })
-            .pt(if expanded && !l.touch { 6. } else { 10. })
-            .pb(10.)
-            .gap(12.);
+        let mut body = if flat {
+            if i > 0 {
+                content = content.child(rule(p));
+            }
+            col().w_full()
+        } else {
+            col()
+                .w(0.)
+                .grow(1.)
+                .px(if l.phone { 15. } else { 30. })
+                .pt(if expanded && !l.touch { 6. } else { 10. })
+                .pb(10.)
+                .gap(12.)
+        };
         body = body.child(header::render(s, l, m, i));
         if expanded {
             for (n, invite) in m.invitations.iter().enumerate() {
                 body = body.child(invitation::card(s, l, m, i, n, invite));
             }
-            body = body.child(message::render(s, l, m, i));
+            let message = message::render(s, Layout { p: paper, ..l }, m, i);
+            body = body.child(
+                if flat && m.layout.as_ref().is_some_and(|blocks| !blocks.is_empty()) {
+                    col()
+                        .w_full()
+                        .clip_rounded(8.)
+                        .fill(paper.bg)
+                        .child(message)
+                } else {
+                    message
+                },
+            );
             if !m.links.is_empty() && m.layout.as_ref().is_none_or(|layout| layout.is_empty()) {
                 // Keep alternate links accessible without appending every
                 // tracking URL to a plain-text fallback.
@@ -287,7 +358,20 @@ fn conversation(s: &State, l: Layout, t: &Thread) -> El {
                 }
             }
         }
-        content = content.child(card(p, focus).key(format!("letter-{i}")).child(body));
+        let letter = if flat {
+            body
+        } else {
+            // A light message needs a visible marker against a dark workspace.
+            let focus = (s.screen == Screen::Reader && s.message == i).then_some(
+                if p.dark == workspace.dark {
+                    p.ink
+                } else {
+                    p.soft
+                },
+            );
+            card(p, focus).child(body)
+        };
+        content = content.child(letter.key(format!("letter-{i}")));
     }
     content
 }
@@ -522,7 +606,9 @@ pub fn compose(s: &State, l: Layout) -> El {
                 .help_row("Or drag files into the message"),
         )
         .child(glyph("discard", "Discard", &BIN, p, Command::Discard));
-    if !l.phone {
+    if cfg!(target_os = "ios") {
+        body = body.child(el().h(10.));
+    } else if !l.phone {
         body = body.child(el().h(8.)).child(rule(p)).child(tools);
     } else {
         body = body.child(

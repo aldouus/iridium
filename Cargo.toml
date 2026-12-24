@@ -20,6 +20,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 base64 = "0.22"
 chrono = "0.4"
 chrono-tz = "0.10"
+temps = { version = "6.1", features = ["chrono"] }
 iana-time-zone = "0.1"
 mail-builder = { version = "0.4", default-features = false }
 mail-parser = "0.11"
@@ -42,6 +43,13 @@ reader-rune-view = { git = "https://github.com/anomalyco/darkline", rev = "b65bf
 rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+# Keep native Access credentials on the original WebSocket handshake.
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_vendor = "apple")))'.dependencies]
+axum = "0.8"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Use ordinary browser promises. The app does not require JSPI fibers.
 rune = { git = "https://github.com/anomalyco/rune", rev = "d525746df3cf35fdf6750bd2aba2d673360559ea", default-features = false, features = [
@@ -60,6 +68,7 @@ debug = 0
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio-tungstenite = "0.29"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.79"

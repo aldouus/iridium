@@ -1,37 +1,16 @@
-use chrono::{Duration, Local, TimeZone};
+use chrono::Local;
 use iridium_types::{Change, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+
+mod timing;
+pub use timing::when;
 
 pub fn now() -> i64 {
     Local::now().timestamp()
 }
 pub fn uid() -> String {
     uuid::Uuid::new_v4().to_string()
-}
-
-pub fn when(input: &str) -> Option<i64> {
-    let input = input.trim().to_lowercase();
-    let today = Local::now();
-    if input == "tomorrow" || input == "next week" {
-        let day = today.date_naive() + Duration::days(if input == "tomorrow" { 1 } else { 7 });
-        return Local
-            .from_local_datetime(&day.and_hms_opt(8, 0, 0)?)
-            .earliest()
-            .map(|v| v.timestamp());
-    }
-    let unit = input.chars().last()?;
-    let n = input.strip_suffix(unit)?.trim().parse::<i64>().ok()?;
-    if !(1..=3650).contains(&n) {
-        return None;
-    }
-    let factor = match unit {
-        'm' => 60,
-        'h' => 3600,
-        'd' => 86400,
-        _ => return None,
-    };
-    Some(today.timestamp() + n * factor)
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -126,18 +105,21 @@ impl Letter {
                 })
     }
     pub fn sender(&self) -> &str {
-        let name = self
-            .from
-            .split('<')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .trim_matches('"');
-        if name.is_empty() {
-            self.from.trim_matches(['<', '>'])
-        } else {
-            name
-        }
+        display_name(&self.from)
+    }
+}
+
+pub(crate) fn display_name(address: &str) -> &str {
+    let name = address
+        .split('<')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches('"');
+    if name.is_empty() {
+        address.trim_matches(['<', '>'])
+    } else {
+        name
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -555,6 +537,8 @@ pub struct Mailbox {
     pub local_drafts: Vec<Draft>,
     pub failed: Vec<Draft>,
     pub splits: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub split_order: Vec<crate::splits::InboxTab>,
     pub recent_searches: Vec<String>,
     pub inactive_splits: Vec<String>,
     pub split_options: HashMap<String, crate::splits::Options>,

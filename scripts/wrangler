@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+
+version=4.126.0
+wrangler=target/wrangler/node_modules/.bin/wrangler
+export CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=false
+if [ "$("$wrangler" --version 2>/dev/null || true)" != "$version" ]; then
+  npm install --prefix target/wrangler --no-package-lock --no-save --no-audit --no-fund "wrangler@$version"
+fi
+exec "$wrangler" "$@"

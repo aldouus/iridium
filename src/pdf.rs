@@ -4,8 +4,10 @@ use reader_rune_view::{
     Fit, PdfView,
     reader_core::{CancelToken, Document, ErrorKind, PixelRect, RenderRequest},
 };
-use rune::{Pixels, SecretInput, SecretString, Tx};
-use std::{cell::RefCell, sync::Arc};
+use rune::{
+    Decay, GesturePhase, Pixels, RecognizerOutput, SecretInput, SecretString, Tx, VelocityTracker,
+};
+use std::{cell::RefCell, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PdfError {
@@ -21,10 +23,34 @@ struct Thumbnail {
     visible: bool,
 }
 
+struct Glide {
+    start: f64,
+    origin: [f32; 2],
+    velocity: [f32; 2],
+}
+
+impl Glide {
+    // Sample from release so display scale and frame rate don't accumulate rounding errors.
+    fn advance(&self, pdf: &mut PdfView, tx: &mut Tx) -> bool {
+        let dt = tx.clock() - self.start;
+        let from = pdf.scroll();
+        let step = [0, 1].map(|i| {
+            let (pos, speed) =
+                Decay::IOS_NORMAL.sample_from(self.origin[i] as f64, self.velocity[i] as f64, dt);
+            (pos as f32 - from[i], speed)
+        });
+        pdf.scroll_by(step[0].0, step[1].0);
+        let to = pdf.scroll();
+        (0..2).any(|i| step[i].1.abs() > 5. && (from[i] != to[i] || step[i].0.abs() < 1.))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct PdfPreview {
     // Create the renderer and its worker pool only on the first successful open.
     viewer: Option<Box<PdfView>>,
+    drag: Option<Box<VelocityTracker<[f32; 2]>>>,
+    glide: Option<Glide>,
     pub error: Option<PdfError>,
     pub password: SecretInput,
     loading: bool,
@@ -62,10 +88,79 @@ impl PdfPreview {
             .expect("The PDF viewer is mounted.")
     }
 
+    pub fn stop_scroll(&mut self) {
+        self.drag = None;
+        self.glide = None;
+    }
+
+    pub fn gesture(&mut self, event: RecognizerOutput, tx: &mut Tx) {
+        match event {
+            RecognizerOutput::Pan {
+                phase,
+                dx,
+                dy,
+                time,
+                cancelled,
+                ..
+            } => {
+                if phase == GesturePhase::Began {
+                    self.viewer_mut().clear_selection();
+                    self.drag = Some(Box::default());
+                } else if phase == GesturePhase::Moved {
+                    self.viewer_mut().scroll_by(-dx, -dy);
+                }
+                let origin = self.viewer().scroll();
+                if let Some(drag) = &mut self.drag {
+                    drag.add(time, origin);
+                }
+                if phase == GesturePhase::Ended
+                    && let Some(drag) = self.drag.take()
+                    && !cancelled
+                {
+                    let velocity = drag.velocity();
+                    if velocity[0].hypot(velocity[1]) > 50. {
+                        self.glide = Some(Glide {
+                            start: tx.clock(),
+                            origin,
+                            velocity,
+                        });
+                        tx.wake_after(Duration::ZERO);
+                    }
+                }
+            }
+            RecognizerOutput::Pinch {
+                phase: GesturePhase::Moved,
+                delta,
+                mid,
+                ..
+            } => {
+                self.stop_scroll();
+                let pdf = self.viewer_mut();
+                pdf.set_zoom_at(pdf.zoom() * (1. + delta), Some([mid.0, mid.1]));
+            }
+            _ => {}
+        }
+    }
+
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
-        self.viewer
+        let Some(pdf) = self
+            .viewer
             .as_deref_mut()
-            .is_some_and(|pdf| pdf.document().is_some() && pdf.poll(tx))
+            .filter(|pdf| pdf.document().is_some())
+        else {
+            return false;
+        };
+        let mut changed = pdf.poll(tx);
+        if let Some(glide) = &self.glide {
+            let before = pdf.scroll();
+            if glide.advance(pdf, tx) {
+                tx.wake_after(Duration::ZERO);
+            } else {
+                self.glide = None;
+            }
+            changed |= before != pdf.scroll();
+        }
+        changed
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -146,6 +241,7 @@ impl State {
 
     pub fn close_preview(&mut self) {
         self.preview = None;
+        self.pdf.stop_scroll();
         self.pdf.request = self.pdf.request.wrapping_add(1);
         self.pdf.loading = false;
         self.pdf.error = None;

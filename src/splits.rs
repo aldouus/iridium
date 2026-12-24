@@ -1,7 +1,45 @@
-use crate::state::{Panel, State};
+use crate::{
+    mail::Folder,
+    state::{Panel, Screen, State},
+};
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 pub const CALENDAR_QUERY: &str = "filename:ics OR from:calendar-notification@google.com";
+
+// Use the definition, never the label or a position in a filtered list, as
+// the identity of a split. Two custom inboxes can have the same name.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum InboxTab {
+    Important,
+    Query(String),
+    Other,
+}
+
+impl InboxTab {
+    pub fn name<'a>(&'a self, s: &'a State) -> &'a str {
+        match self {
+            Self::Important => Folder::Important.name(),
+            Self::Other => Folder::Other.name(),
+            Self::Query(q) => s.split_name(q),
+        }
+    }
+
+    pub fn selected(&self, s: &State) -> bool {
+        match self {
+            Self::Important => s.folder == Folder::Important,
+            Self::Other => s.folder == Folder::Other,
+            Self::Query(q) => s.folder == Folder::Search && s.query == *q,
+        }
+    }
+
+    pub fn open(&self, s: &mut State) {
+        match self {
+            Self::Important => s.choose(Folder::Important),
+            Self::Other => s.choose(Folder::Other),
+            Self::Query(q) => s.search(q.clone()),
+        }
+    }
+}
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -150,6 +188,129 @@ pub fn name(query: &str) -> &str {
         .map_or(query, |p| p.name)
 }
 impl State {
+    fn ordered_splits(&self) -> Vec<InboxTab> {
+        use InboxTab::*;
+        let mut tabs = vec![Important, Query(CALENDAR_QUERY.into())];
+        tabs.extend(
+            self.mail
+                .splits
+                .iter()
+                .chain(&self.mail.inactive_splits)
+                .cloned()
+                .map(Query),
+        );
+        tabs.push(Other);
+        // Old mailboxes have no saved order. A new split takes the slot
+        // just before Other, even if the user moved Other.
+        if !self.mail.split_order.is_empty() {
+            let order: std::collections::HashMap<_, _> = self
+                .mail
+                .split_order
+                .iter()
+                .enumerate()
+                .map(|(i, tab)| (tab, i))
+                .collect();
+            let other = order.get(&Other).copied().unwrap_or(order.len());
+            tabs.sort_by_key(|tab| match order.get(tab) {
+                Some(&i) => (i, true),
+                None => (other, false),
+            });
+        }
+        tabs
+    }
+
+    pub fn split_tabs(&self, inactive: bool) -> impl Iterator<Item = InboxTab> + '_ {
+        self.ordered_splits()
+            .into_iter()
+            .filter(move |tab| match tab {
+                InboxTab::Query(q) => self.split_active(q) != inactive,
+                _ => !inactive,
+            })
+    }
+
+    pub fn in_split_inbox(&self) -> bool {
+        #[cfg(any(target_os = "ios", all(test, not(target_arch = "wasm32"))))]
+        if self.ios.search.is_some() {
+            return false;
+        }
+        matches!(self.folder, Folder::Important | Folder::Other)
+            || (self.folder == Folder::Search && self.split_active(&self.query))
+    }
+
+    pub fn cycle_split(&mut self, back: bool) -> bool {
+        if self.screen != Screen::List
+            || self.panel != Panel::None
+            || self.settings_cursor.is_some()
+            || !self.in_split_inbox()
+        {
+            return false;
+        }
+        let tabs: Vec<_> = self.inbox_tabs().map(|(tab, _)| tab).collect();
+        let Some(i) = tabs.iter().position(|tab| tab.selected(self)) else {
+            return false;
+        };
+        let n = tabs.len();
+        if n < 2 {
+            return false;
+        }
+        let next = (i + if back { n - 1 } else { 1 }) % n;
+        self.prefix = 0;
+        tabs[next].open(self);
+        true
+    }
+
+    pub fn inbox_tabs(&self) -> impl Iterator<Item = (InboxTab, usize)> + '_ {
+        self.split_tabs(false).filter_map(|tab| {
+            let selected = tab.selected(self);
+            let threads = &self.mail.threads;
+            let (count, hide) = match &tab {
+                InboxTab::Query(q) => {
+                    let term = q.to_lowercase();
+                    let count = threads
+                        .iter()
+                        .filter(|t| {
+                            (selected && self.results.contains(&t.id)) || t.matches_search(&term)
+                        })
+                        .count();
+                    (count, self.hide_empty_split(q))
+                }
+                _ => {
+                    let folder = if tab == InboxTab::Important {
+                        Folder::Important
+                    } else {
+                        Folder::Other
+                    };
+                    (
+                        threads
+                            .iter()
+                            .filter(|t| self.mail.belongs(t, folder))
+                            .count(),
+                        self.mail.hide_empty,
+                    )
+                }
+            };
+            (selected || count > 0 || !hide).then_some((tab, count))
+        })
+    }
+
+    pub fn move_split(&mut self, source: &InboxTab, target: &InboxTab, after: bool) {
+        let mut tabs = self.ordered_splits();
+        let Some(from) = tabs.iter().position(|t| t == source) else {
+            return;
+        };
+        let Some(to) = tabs.iter().position(|t| t == target) else {
+            return;
+        };
+        let insertion = to + usize::from(after);
+        if insertion == from || insertion == from + 1 {
+            return;
+        }
+        let tab = tabs.remove(from);
+        tabs.insert(insertion - usize::from(from < insertion), tab);
+        self.mail.split_order = tabs;
+        self.dirty();
+    }
+
     pub fn split_name<'a>(&'a self, query: &'a str) -> &'a str {
         self.mail
             .split_options
@@ -216,6 +377,11 @@ impl State {
         }
         let q = self.split_form.query();
         let old = &self.split_form.original;
+        let editing_current = !old.is_empty()
+            && *old != q
+            && self.screen == Screen::List
+            && self.folder == Folder::Search
+            && self.query == *old;
         if q != *old
             && (self.split_active(&q)
                 || self.mail.inactive_splits.contains(&q)
@@ -226,14 +392,26 @@ impl State {
         }
         if q != *old && !old.is_empty() {
             self.mail.split_options.remove(old);
-            self.mail.splits.retain(|v| v != old);
+            if let Some(query) = self.mail.splits.iter_mut().find(|v| *v == old) {
+                query.clone_from(&q);
+            }
             self.mail.inactive_splits.retain(|v| v != old);
+            for tab in &mut self.mail.split_order {
+                if let InboxTab::Query(query) = tab
+                    && query == old
+                {
+                    query.clone_from(&q);
+                }
+            }
         }
         let mut options = self.split_form.options.clone();
         options.name = self.split_form.name.text.trim().into();
         options.definition = self.split_form.definition.text.trim().into();
         self.mail.split_options.insert(q.clone(), options);
         self.set_split(&q, true);
+        if editing_current {
+            self.search(q);
+        }
         self.dirty();
         self.show(Panel::SplitSettings);
     }
@@ -267,17 +445,12 @@ impl State {
         }
         self.dirty();
     }
-    pub fn split_visible(&self, query: &str) -> bool {
-        if !self.mail.hide_empty
-            && !self
+    pub fn hide_empty_split(&self, query: &str) -> bool {
+        self.mail.hide_empty
+            || self
                 .mail
                 .split_options
                 .get(query)
                 .is_some_and(|o| o.hide_empty)
-        {
-            return true;
-        }
-        let query = query.to_lowercase();
-        self.mail.threads.iter().any(|t| t.matches_search(&query))
     }
 }

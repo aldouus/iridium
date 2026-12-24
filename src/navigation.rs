@@ -49,7 +49,7 @@ impl State {
     }
 
     pub fn private_link(&self, id: &str) -> String {
-        let origin = self.device.endpoint.trim_end_matches('/');
+        let origin = crate::cache::web_origin(&self.device.endpoint);
         format!("{origin}{}", self.mail_route(Some(id)).path())
     }
 
